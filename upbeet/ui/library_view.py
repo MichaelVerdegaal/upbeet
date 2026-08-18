@@ -18,6 +18,12 @@ _COLUMNS = [
 _EDITABLE_FIELDS = ("title", "artist", "album", "year", "genres")
 
 
+def _format_genres(value: object) -> str:
+    if isinstance(value, list):
+        return "; ".join(str(v) for v in value)
+    return str(value) if value else ""
+
+
 def _item_to_row(item: object) -> dict[str, object]:
     return {
         "id": item.get("id"),
@@ -25,7 +31,7 @@ def _item_to_row(item: object) -> dict[str, object]:
         "artist": item.get("artist") or "",
         "album": item.get("album") or "",
         "year": item.get("year") or "",
-        "genres": item.get("genres") or "",
+        "genres": _format_genres(item.get("genres")),
     }
 
 
@@ -85,6 +91,43 @@ def _open_editor(row: dict[str, object]) -> None:
     dialog.open()
 
 
+def _set_genres_on_query(query: str, genres: str) -> int:
+    lib = library()
+    items = list(lib.items(query))
+    if not items:
+        return 0
+    for item in items:
+        item["genres"] = genres
+        item.try_write()
+        item.store()
+    return len(items)
+
+
+def _confirm_set_genres(query_input: ui.input, genres_input: ui.input) -> None:
+    query = query_input.value
+    genres = genres_input.value
+    lib = library()
+    matched = list(lib.items(query))
+
+    with ui.dialog() as dialog, ui.card().classes("w-96"):
+        ui.label("Set genres").classes("text-h6")
+        ui.label(f'This will set genres to "{genres}" on {len(matched)} item(s).')
+
+        def apply() -> None:
+            try:
+                count = _set_genres_on_query(query, genres)
+                ui.notify(f"Updated {count} item(s)", type="positive")
+            except Exception as exc:  # noqa: BLE001
+                ui.notify(f"Update failed: {exc}", type="negative")
+            dialog.close()
+
+        with ui.row().classes("justify-end"):
+            ui.button("Cancel", on_click=dialog.close)
+            ui.button("Apply", on_click=apply)
+
+    dialog.open()
+
+
 def library_view() -> None:
     """Render the library query/edit interface."""
     ui.label("Library").classes("text-h4")
@@ -104,4 +147,10 @@ def library_view() -> None:
         table.rows = _run_query(query_input.value)
         table.update()
 
-    ui.button("Query", on_click=refresh)
+    with ui.row().classes("q-gutter-sm items-center"):
+        ui.button("Query", on_click=refresh)
+        genres_input = ui.input(label="genres").classes("w-64")
+        ui.button(
+            "Set genres",
+            on_click=lambda: _confirm_set_genres(query_input, genres_input),
+        )

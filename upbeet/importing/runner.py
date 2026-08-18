@@ -24,12 +24,19 @@ def _run_and_clear(session: UpbeetImportSession) -> None:
 def start_import(
     lib: Any,
     paths: list[Path],
+    *,
+    autotag: bool = False,
+    genre: str = "",
+    genres: str = "",
 ) -> UpbeetImportSession:
     """Start a new import session in a background thread.
 
     Args:
         lib: Bootstrapped beets Library.
         paths: Folders or files to import.
+        autotag: Look up candidates via autotaggers.
+        genre: Flexible attribute value to set on imported items.
+        genres: Multi-valued genres to set on imported items.
 
     Returns:
         The session instance, which carries the UI/importer queues.
@@ -44,9 +51,33 @@ def start_import(
         session = UpbeetImportSession(lib, paths, to_ui, from_ui)
         _current = session
 
-        thread = threading.Thread(target=_run_and_clear, args=(session,), daemon=True)
+        set_fields: dict[str, str] = {}
+        if genre:
+            set_fields["genre"] = genre
+        if genres:
+            set_fields["genres"] = genres
+
+        # Apply config overrides in the importer thread so the global state is
+        # mutated only while the session runs.
+        thread = threading.Thread(
+            target=_run_with_overrides,
+            args=(session, autotag, set_fields),
+            daemon=True,
+        )
         thread.start()
         return session
+
+
+def _run_with_overrides(
+    session: UpbeetImportSession,
+    autotag: bool,
+    set_fields: dict[str, str],
+) -> None:
+    """Run the session with temporary import config overrides."""
+    from upbeet.importing.overrides import import_config
+
+    with import_config(singletons=True, autotag=autotag, set_fields=set_fields):
+        _run_and_clear(session)
 
 
 def current_session() -> UpbeetImportSession | None:
