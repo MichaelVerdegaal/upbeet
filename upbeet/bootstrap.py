@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+import shutil
+
+import beets
 from beets import plugins
 from beets.ui import _open_library
-from beets.util import config as beets_config
 
 _library: object | None = None
+_log = logging.getLogger(__name__)
 
 
 def bootstrap() -> object:
@@ -17,10 +21,19 @@ def bootstrap() -> object:
     place.
     """
     global _library
-    if _library is None:
-        plugins.load_plugins()
-        _library = _open_library(beets_config)
-        plugins.send("library_opened", lib=_library)
+    if _library is not None:
+        return _library
+
+    beets.config.read()
+    plugins.load_plugins()
+    _library = _open_library(beets.config)
+    plugins.send("library_opened", lib=_library)
+
+    if not shutil.which("fpcalc"):
+        _log.warning("fpcalc not found on PATH; chroma fingerprinting is disabled")
+    else:
+        _log.debug("fpcalc found at %s", shutil.which("fpcalc"))
+
     return _library
 
 

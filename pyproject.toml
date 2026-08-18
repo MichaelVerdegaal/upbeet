@@ -5,7 +5,7 @@ description = "Frontend for the Beets music tagger/library manager"
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
-    "beets>=2.13.1",
+    "beets[chroma]>=2.13.1",
     "nicegui>=3.16.0",
 ]
 

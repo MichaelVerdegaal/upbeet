@@ -6,7 +6,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
-from beets.util import config as beets_config
+import beets
 
 _SNAPSHOT_KEYS = ("singletons", "autotag", "set_fields")
 
@@ -25,7 +25,7 @@ def import_config(
         autotag: Look up candidates via autotaggers.
         set_fields: Fields to set on every imported item.
     """
-    import_cfg = beets_config["import"]
+    import_cfg = beets.config["import"]
     original = {key: import_cfg[key].get() for key in _SNAPSHOT_KEYS}
 
     import_cfg["singletons"] = singletons
