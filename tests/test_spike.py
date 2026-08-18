@@ -89,38 +89,67 @@ chroma:
     (config_dir / "config.yaml").write_text(config, encoding="utf-8")
 
 
-def test_stubbed_import_spike() -> None:
+def _bootstrap_temp(tmp: Path) -> object:
+    config_dir = tmp / "config"
+    library_dir = tmp / "library"
+    inbox_dir = tmp / "_inbox"
+    db_path = tmp / "library.db"
+    _write_config(config_dir, library_dir, db_path)
+
+    os.environ["BEETSDIR"] = str(config_dir)
+    beets.config.clear()
+    beets.config.read()
+    plugins._instances.clear()
+    bootstrap_module._library = None
+
+    return bootstrap(), inbox_dir
+
+
+def _run_session_with_choices(
+    session: UpbeetImportSession,
+    choice: object,
+) -> None:
+    to_ui = session.to_ui
+    from_ui = session.from_ui
+
+    def choice_thread() -> None:
+        while True:
+            item = to_ui.get()
+            if item is None:
+                return
+            if isinstance(item, tuple):
+                from_ui.put(importer.DuplicateAction.SKIP)
+            else:
+                from_ui.put(choice)
+
+    thread = threading.Thread(target=choice_thread, daemon=True)
+    thread.start()
+    with import_config(singletons=True, autotag=False):
+        session.run()
+    thread.join(timeout=2)
+
+
+def test_bootstrap_loads_plugins() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="upbeet-spike-"))
     try:
-        config_dir = tmp / "config"
-        library_dir = tmp / "library"
-        inbox_dir = tmp / "_inbox"
-        db_path = tmp / "library.db"
-        _write_config(config_dir, library_dir, db_path)
-        audio_file = inbox_dir / "Artist - Track.mp3"
-        _make_silent_mp3(audio_file)
-
-        # Point beets at the temporary config directory.
-        os.environ["BEETSDIR"] = str(config_dir)
-        beets.config.clear()
-        beets.config.read()
-        plugins._instances.clear()
-        bootstrap_module._library = None
-
-        lib = bootstrap()
-        assert lib is not None
-
+        lib, _ = _bootstrap_temp(tmp)
         plugin_names = {type(p).__name__ for p in plugins.find_plugins()}
         assert "MusicBrainzPlugin" in plugin_names
         assert "AcoustidPlugin" in plugin_names
         assert "FromFilenamePlugin" in plugin_names
         assert "ScrubPlugin" in plugin_names
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_stubbed_import_as_is() -> None:
+    tmp = Path(tempfile.mkdtemp(prefix="upbeet-spike-"))
+    try:
+        lib, inbox_dir = _bootstrap_temp(tmp)
+        audio_file = inbox_dir / "Artist - Track.mp3"
+        _make_silent_mp3(audio_file)
 
         assert len(list(lib.items(""))) == 0
-
-        to_ui = _CaptureQueue()
-        from_ui = _CaptureQueue()
-        session = UpbeetImportSession(lib, [inbox_dir], to_ui, from_ui)
 
         query_results: list[int] = []
 
@@ -133,26 +162,14 @@ def test_stubbed_import_spike() -> None:
                     sys.stderr.write(f"query failed: {exc}\n")
                 time.sleep(0.05)
 
-        def choice_thread() -> None:
-            while True:
-                item = to_ui.get()
-                if item is None:
-                    return
-                if isinstance(item, tuple):
-                    from_ui.put(importer.DuplicateAction.SKIP)
-                else:
-                    from_ui.put(importer.Action.ASIS)
+        to_ui = _CaptureQueue()
+        from_ui = _CaptureQueue()
+        session = UpbeetImportSession(lib, [inbox_dir], to_ui, from_ui)
 
-        choice = threading.Thread(target=choice_thread, daemon=True)
-        choice.start()
         query = threading.Thread(target=query_thread, daemon=True)
         query.start()
-
-        with import_config(singletons=True, autotag=False):
-            session.run()
-
+        _run_session_with_choices(session, importer.Action.ASIS)
         query.join(timeout=2)
-        choice.join(timeout=2)
 
         items = list(lib.items(""))
         assert len(items) == 1

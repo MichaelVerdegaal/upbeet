@@ -2,10 +2,140 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from beets import importer
 from nicegui import ui
+
+from upbeet.bootstrap import library
+from upbeet.importing.runner import current_session, start_import
+
+_POLL_INTERVAL = 0.1
+
+
+def _format_distance(distance: object) -> str:
+    parts: list[str] = []
+    for key, value in distance.items():
+        parts.append(f"{key}: {value:.2f}")
+    return "; ".join(parts) if parts else "No penalties"
+
+
+def _render_candidate(
+    task: importer.SingletonImportTask,
+    candidate: object,
+    index: int,
+    on_choice: object,
+) -> None:
+    info = candidate.info
+    with ui.card().classes("w-full"):
+        ui.label(f"Candidate {index + 1}: {info.artist} - {info.title}").classes(
+            "text-subtitle1"
+        )
+        ui.label(f"Album: {getattr(info, 'album', '')}")
+        ui.label(f"Distance: {candidate.distance.distance:.3f}")
+        ui.label(_format_distance(candidate.distance)).classes("text-caption")
+        ui.button("Apply", on_click=lambda: on_choice(candidate))
+
+
+def _render_task(
+    task: importer.SingletonImportTask,
+    session: object,
+    container: ui.element,
+) -> None:
+    container.clear()
+    with container:
+        item = task.item
+        ui.label("Current file").classes("text-h6")
+        ui.label(f"{item.artist} - {item.title}")
+        ui.label(f"Album: {item.album or ''}").classes("text-caption")
+
+        def choose(value: object) -> None:
+            session.from_ui.put(value)
+            container.clear()
+
+        ui.label("Candidates").classes("text-h6")
+        if task.candidates:
+            for index, candidate in enumerate(task.candidates):
+                _render_candidate(task, candidate, index, choose)
+        else:
+            ui.label("No candidates")
+
+        with ui.row().classes("q-gutter-sm"):
+            ui.button("As-is", on_click=lambda: choose(importer.Action.ASIS))
+            ui.button("Skip", on_click=lambda: choose(importer.Action.SKIP))
+            ui.button(
+                "Abort",
+                on_click=lambda: choose(importer.Action.ABORT),
+                color="negative",
+            )
+
+
+def _render_duplicate(
+    task: importer.ImportTask,
+    session: object,
+    container: ui.element,
+) -> None:
+    container.clear()
+    with container:
+        ui.label("Duplicate detected").classes("text-h6")
+        ui.label(f"{task.cur_artist} - {task.cur_album}")
+
+        def choose(action: object) -> None:
+            session.from_ui.put(action)
+            container.clear()
+
+        with ui.row().classes("q-gutter-sm"):
+            for action in importer.DuplicateAction:
+                ui.button(action.text, on_click=lambda a=action: choose(a))
+
+
+def _start_poll(container: ui.element, status: ui.label) -> None:
+    def poll() -> None:
+        session = current_session()
+        if session is None:
+            status.set_text("No active import session.")
+            return
+
+        try:
+            task = session.to_ui.get_nowait()
+        except Exception:  # noqa: BLE001
+            return
+
+        if task is None:
+            status.set_text("Import finished.")
+            return
+
+        if isinstance(task, tuple):
+            _, actual_task = task
+            _render_duplicate(actual_task, session, container)
+        else:
+            _render_task(task, session, container)
+
+    ui.timer(interval=_POLL_INTERVAL, callback=poll)
 
 
 def import_view() -> None:
     """Render the import interface."""
     ui.label("Import").classes("text-h4")
-    ui.input(label="Source folder")
+
+    path_input = ui.input(
+        label="Source folder",
+        value="",
+    ).classes("w-full")
+    status = ui.label("No active import session.")
+    task_container = ui.column().classes("w-full")
+
+    def start() -> None:
+        path = Path(path_input.value)
+        if not path.exists():
+            ui.notify(f"Path does not exist: {path}", type="negative")
+            return
+        try:
+            start_import(library(), [path])
+            status.set_text("Import running...")
+        except Exception as exc:  # noqa: BLE001
+            ui.notify(f"Failed to start import: {exc}", type="negative")
+
+    ui.button("Start import", on_click=start)
+
+    _start_poll(task_container, status)
