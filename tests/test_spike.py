@@ -104,6 +104,7 @@ def test_stubbed_import_spike() -> None:
         os.environ["BEETSDIR"] = str(config_dir)
         beets.config.clear()
         beets.config.read()
+        plugins._instances.clear()
         bootstrap_module._library = None
 
         lib = bootstrap()
