@@ -26,6 +26,12 @@ Adjust the host paths in `.env` or set the environment variables, then:
 docker compose up --build
 ```
 
+## Documentation
+
+- [Run an import](docs/how-to-run-an-import.md)
+- [Set genres on existing tracks](docs/how-to-set-genres.md)
+- [Why this drives ImportSession directly](docs/explanation/prior-art.md)
+
 ## Scope
 
 - No playback, no Navidrome/Symfonium integration, no AI.

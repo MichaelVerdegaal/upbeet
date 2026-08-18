@@ -2,6 +2,11 @@
 [project]
 site_name = "Upbeet"
 nav = [
+    { "how-to-run-an-import" = "how-to-run-an-import.md" },
+    { "how-to-set-genres" = "how-to-set-genres.md" },
+    { "explanation" = [
+        { "prior-art" = "explanation/prior-art.md" },
+    ] },
 ]
 
 [project.theme]
