@@ -122,6 +122,9 @@ def import_view() -> None:
         label="Source folder",
         value="",
     ).classes("w-full")
+    genre_input = ui.input(label="genre (path template)").classes("w-full")
+    genres_input = ui.input(label="genres (downstream players)").classes("w-full")
+    autotag_checkbox = ui.checkbox("Autotag", value=False)
     status = ui.label("No active import session.")
     task_container = ui.column().classes("w-full")
 
@@ -131,7 +134,13 @@ def import_view() -> None:
             ui.notify(f"Path does not exist: {path}", type="negative")
             return
         try:
-            start_import(library(), [path])
+            start_import(
+                library(),
+                [path],
+                autotag=autotag_checkbox.value,
+                genre=genre_input.value,
+                genres=genres_input.value,
+            )
             status.set_text("Import running...")
         except Exception as exc:  # noqa: BLE001
             ui.notify(f"Failed to start import: {exc}", type="negative")
