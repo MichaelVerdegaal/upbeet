@@ -1,0 +1,10 @@
+
+[project]
+site_name = "Upbeet"
+nav = [
+]
+
+[project.theme]
+palette.scheme = "slate"
+palette.primary = "red"
+palette.accent = "purple"
