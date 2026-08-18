@@ -13,6 +13,14 @@ _current: UpbeetImportSession | None = None
 _current_lock = threading.Lock()
 
 
+def _run_and_clear(session: UpbeetImportSession) -> None:
+    """Run the session and clear the module-level reference on completion."""
+    try:
+        session.run()
+    finally:
+        clear_session()
+
+
 def start_import(
     lib: Any,
     paths: list[Path],
@@ -36,7 +44,7 @@ def start_import(
         session = UpbeetImportSession(lib, paths, to_ui, from_ui)
         _current = session
 
-        thread = threading.Thread(target=session.run, daemon=True)
+        thread = threading.Thread(target=_run_and_clear, args=(session,), daemon=True)
         thread.start()
         return session
 
