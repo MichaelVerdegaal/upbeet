@@ -1,7 +1,49 @@
 # AGENTS.md
 
-## TODO
-Project not initialized yet, fill this in once a scaffold is in place.
+## Project
+
+Upbeet is a thin NiceGUI front-end for beets. See the project brief for the full
+specification, non-goals, and milestone plan.
+
+## Stack
+
+- Python 3.14
+- uv for packaging
+- nicegui for the UI
+- beets as a library
+
+## Layout
+
+- `upbeet/bootstrap.py` - beets process-global bootstrap.
+- `upbeet/importing/` - ImportSession subclass, queue bridge, lifecycle, config overrides.
+- `upbeet/ui/` - NiceGUI views and entry point.
+- `tests/` - Unit tests.
+- `docs/` - Documentation.
+
+## Commands
+
+Run locally:
+
+```bash
+uv run python -m upbeet.ui.main
+```
+
+Run tests:
+
+```bash
+uv run pytest
+```
+
+Build Docker image:
+
+```bash
+docker build -t upbeet .
+```
+
+## Non-goals
+
+No playback, no downstream integrations, no AI, no auth, no multi-user, no
+parallel library database, no REST API, no plugin system of our own.
 
 ## Formatting requirements
 
