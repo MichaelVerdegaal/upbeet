@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import queue
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from beets import importer
+from beets.autotag import Distance, TrackMatch
 from nicegui import ui
 
-from upbeet.bootstrap import library
-from upbeet.importing.runner import current_session, start_import
-from upbeet.importing.session import ABORT, UpbeetImportSession
+from ..bootstrap import library
+from ..importing.runner import current_session, start_import
+from ..importing.session import ABORT, UpbeetImportSession
 
 _POLL_INTERVAL = 0.1
 
 
-def _format_distance(distance: object) -> str:
+def _format_distance(distance: Distance) -> str:
     parts: list[str] = []
     for key, value in distance.items():
         parts.append(f"{key}: {value:.2f}")
@@ -24,9 +27,9 @@ def _format_distance(distance: object) -> str:
 
 def _render_candidate(
     task: importer.SingletonImportTask,
-    candidate: object,
+    candidate: TrackMatch,
     index: int,
-    on_choice: object,
+    on_choice: Callable[[TrackMatch], None],
 ) -> None:
     info = candidate.info
     with ui.card().classes("w-full"):
@@ -41,7 +44,7 @@ def _render_candidate(
 
 def _render_task(
     task: importer.SingletonImportTask,
-    session: object,
+    session: UpbeetImportSession,
     container: ui.element,
 ) -> None:
     container.clear()
@@ -51,7 +54,8 @@ def _render_task(
         ui.label(f"{item.artist} - {item.title}")
         ui.label(f"Album: {item.album or ''}").classes("text-caption")
 
-        def choose(value: object) -> None:
+        # A TrackMatch, an importer.Action, or the ABORT sentinel.
+        def choose(value: Any) -> None:
             session.from_ui.put(value)
             container.clear()
 
@@ -70,7 +74,7 @@ def _render_task(
 
 def _render_duplicate(
     task: importer.SingletonImportTask,
-    session: object,
+    session: UpbeetImportSession,
     container: ui.element,
 ) -> None:
     container.clear()
@@ -78,7 +82,8 @@ def _render_duplicate(
         ui.label("Duplicate detected").classes("text-h6")
         ui.label(f"{task.item.artist} - {task.item.title}")
 
-        def choose(action: object) -> None:
+        # A DuplicateAction or the ABORT sentinel.
+        def choose(action: Any) -> None:
             session.from_ui.put(action)
             container.clear()
 

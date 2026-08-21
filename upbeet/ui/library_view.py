@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from beets.library import Item
 from nicegui import ui
 
-from upbeet.bootstrap import library
+from ..bootstrap import library
 
 _COLUMNS = [
     {"name": "id", "label": "ID", "field": "id", "sortable": True},
@@ -18,13 +19,25 @@ _COLUMNS = [
 _EDITABLE_FIELDS = ("title", "artist", "album", "year", "genres")
 
 
-def _format_genres(value: object) -> str:
+def _format_genres(value: list[str] | str | None) -> str:
     if isinstance(value, list):
         return "; ".join(str(v) for v in value)
     return str(value) if value else ""
 
 
-def _item_to_row(item: object) -> dict[str, object]:
+def _field_text(item: Item, field: str) -> str:
+    """Render a field the way the editor input shows it.
+
+    ``genres`` is multi-valued, so the model hands back a list. Formatting it
+    here keeps the input, the table, and the change comparison in agreement.
+    """
+    value = item.get(field)
+    if field == "genres":
+        return _format_genres(value)
+    return str(value) if value else ""
+
+
+def _item_to_row(item: Item) -> dict[str, object]:
     return {
         "id": item.get("id"),
         "title": item.get("title") or "",
@@ -40,15 +53,22 @@ def _run_query(query: str) -> list[dict[str, object]]:
     return [_item_to_row(item) for item in lib.items(query)]
 
 
-def _save_item(item_id: int, changes: dict[str, str]) -> None:
+def _save_item(item_id: int, changes: dict[str, str]) -> bool:
+    """Apply changes to one item, writing tags and then the database.
+
+    Returns:
+        True if the file tags were written, False if the write failed and only
+        the database was updated.
+    """
     lib = library()
     item = lib.get_item(item_id)
     if item is None:
         raise ValueError(f"Item {item_id} not found")
     for field, value in changes.items():
         item[field] = value
-    item.try_write()
+    written = item.try_write()
     item.store()
+    return written
 
 
 def _open_editor(row: dict[str, object]) -> None:
@@ -65,21 +85,25 @@ def _open_editor(row: dict[str, object]) -> None:
         ui.label(f"Edit item {item_id}").classes("text-h6")
         inputs: dict[str, ui.input] = {}
         for field in _EDITABLE_FIELDS:
-            value = item.get(field) or ""
             inputs[field] = ui.input(
                 label=field.capitalize(),
-                value=str(value),
+                value=_field_text(item, field),
             )
 
         def save() -> None:
             for field, input_ in inputs.items():
                 new_value = input_.value
-                if new_value != str(item.get(field) or ""):
+                if new_value != _field_text(item, field):
                     changes[field] = new_value
             if changes:
                 try:
-                    _save_item(item_id, changes)
-                    ui.notify("Saved", type="positive")
+                    if _save_item(item_id, changes):
+                        ui.notify("Saved", type="positive")
+                    else:
+                        ui.notify(
+                            "Database updated, but writing tags to the file failed",
+                            type="warning",
+                        )
                 except Exception as exc:  # noqa: BLE001
                     ui.notify(f"Save failed: {exc}", type="negative")
             dialog.close()
@@ -91,16 +115,23 @@ def _open_editor(row: dict[str, object]) -> None:
     dialog.open()
 
 
-def _set_genres_on_query(query: str, genres: str) -> int:
+def _set_genres_on_query(query: str, genres: str) -> tuple[int, int]:
+    """Set ``genres`` on every item matching the query, in one transaction.
+
+    Returns:
+        The number of items updated, and how many of those had their tags
+        written to the file unsuccessfully.
+    """
     lib = library()
     items = list(lib.items(query))
-    if not items:
-        return 0
-    for item in items:
-        item["genres"] = genres
-        item.try_write()
-        item.store()
-    return len(items)
+    write_failures = 0
+    with lib.transaction():
+        for item in items:
+            item["genres"] = genres
+            if not item.try_write():
+                write_failures += 1
+            item.store()
+    return len(items), write_failures
 
 
 def _confirm_set_genres(query_input: ui.input, genres_input: ui.input) -> None:
@@ -115,8 +146,15 @@ def _confirm_set_genres(query_input: ui.input, genres_input: ui.input) -> None:
 
         def apply() -> None:
             try:
-                count = _set_genres_on_query(query, genres)
-                ui.notify(f"Updated {count} item(s)", type="positive")
+                count, write_failures = _set_genres_on_query(query, genres)
+                if write_failures:
+                    ui.notify(
+                        f"Updated {count} item(s); tags could not be written "
+                        f"for {write_failures}",
+                        type="warning",
+                    )
+                else:
+                    ui.notify(f"Updated {count} item(s)", type="positive")
             except Exception as exc:  # noqa: BLE001
                 ui.notify(f"Update failed: {exc}", type="negative")
             dialog.close()

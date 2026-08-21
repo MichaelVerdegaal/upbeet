@@ -90,8 +90,10 @@ def test_set_genres_on_query() -> None:
             )
             item.add()
 
-        count = _set_genres_on_query("", "Hip-Hop; Spanish Hip-Hop")
+        count, write_failures = _set_genres_on_query("", "Hip-Hop; Spanish Hip-Hop")
         assert count == 2
+        # These fixtures have no backing files, so every tag write fails.
+        assert write_failures == 2
 
         rows = _run_query("")
         assert {row["genres"] for row in rows} == {"Hip-Hop; Spanish Hip-Hop"}
