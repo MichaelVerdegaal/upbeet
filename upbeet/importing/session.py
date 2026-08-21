@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from beets import importer
+from beets.library import Library
 from beets.util import bytestring_path
 
 ABORT = object()
@@ -22,7 +23,7 @@ class UpbeetImportSession(importer.ImportSession):
 
     def __init__(
         self,
-        lib: Any,
+        lib: Library,
         paths: list[Path],
         to_ui: queue.Queue[Any],
         from_ui: queue.Queue[Any],

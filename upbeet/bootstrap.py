@@ -7,13 +7,14 @@ import shutil
 
 import beets
 from beets import plugins
+from beets.library import Library
 from beets.ui import _open_library
 
-_library: object | None = None
+_library: Library | None = None
 _log = logging.getLogger(__name__)
 
 
-def bootstrap() -> object:
+def bootstrap() -> Library:
     """Load plugins, open the library, and return the Library instance.
 
     This follows the CLI bootstrap in ``beets/ui/__init__.py::_setup``.
@@ -37,7 +38,7 @@ def bootstrap() -> object:
     return _library
 
 
-def library() -> object:
+def library() -> Library:
     """Return the bootstrapped library, raising if ``bootstrap`` was not called."""
     if _library is None:
         raise RuntimeError("Library not bootstrapped. Call bootstrap() first.")
