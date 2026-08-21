@@ -17,6 +17,15 @@ from ..importing.session import ABORT, UpbeetImportSession
 
 _POLL_INTERVAL = 0.1
 
+# ASK is the "prompt the user" default, not a resolution: beets has no handler
+# for it, so choosing it would silently mean "keep all". Its own CLI drops it
+# the same way, via DuplicateAction.strict_options().
+_DUPLICATE_ACTIONS = tuple(
+    action
+    for action in importer.DuplicateAction
+    if action is not importer.DuplicateAction.ASK
+)
+
 
 def _format_distance(distance: Distance) -> str:
     parts: list[str] = []
@@ -26,7 +35,6 @@ def _format_distance(distance: Distance) -> str:
 
 
 def _render_candidate(
-    task: importer.SingletonImportTask,
     candidate: TrackMatch,
     index: int,
     on_choice: Callable[[TrackMatch], None],
@@ -36,7 +44,7 @@ def _render_candidate(
         ui.label(f"Candidate {index + 1}: {info.artist} - {info.title}").classes(
             "text-subtitle1"
         )
-        ui.label(f"Album: {getattr(info, 'album', '')}")
+        ui.label(f"Album: {info.album or ''}")
         ui.label(f"Distance: {candidate.distance.distance:.3f}")
         ui.label(_format_distance(candidate.distance)).classes("text-caption")
         ui.button("Apply", on_click=lambda: on_choice(candidate))
@@ -62,7 +70,7 @@ def _render_task(
         ui.label("Candidates").classes("text-h6")
         if task.candidates:
             for index, candidate in enumerate(task.candidates):
-                _render_candidate(task, candidate, index, choose)
+                _render_candidate(candidate, index, choose)
         else:
             ui.label("No candidates")
 
@@ -88,7 +96,7 @@ def _render_duplicate(
             container.clear()
 
         with ui.row().classes("q-gutter-sm"):
-            for action in importer.DuplicateAction:
+            for action in _DUPLICATE_ACTIONS:
                 ui.button(action.text, on_click=lambda a=action: choose(a))
 
 
