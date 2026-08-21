@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from nicegui import app, ui
 
-# Absolute imports, unlike the rest of the package: NiceGUI's reloader
-# re-imports this entry module as __mp_main__ with no package context, and
-# relative imports raise ImportError there.
+# Absolute imports, unlike the rest of the package: with reload enabled
+# NiceGUI re-imports this entry module as __mp_main__ with no package context,
+# where relative imports raise ImportError and leave every request 404ing.
+# Keeping them absolute means turning reload back on cannot break the app.
 from upbeet.bootstrap import bootstrap
 from upbeet.importing.runner import abort_current_session
 from upbeet.ui.import_view import import_view
@@ -35,4 +36,6 @@ def main() -> None:
 
 if __name__ in {"__main__", "__mp_main__"}:
     main()
-    ui.run(host="0.0.0.0", port=8080, title="Upbeet")
+    # reload spawns a second process that re-runs bootstrap() and watches the
+    # source tree, neither of which a container wants.
+    ui.run(host="0.0.0.0", port=8080, title="Upbeet", reload=False)
