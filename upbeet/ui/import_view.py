@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import queue
 from pathlib import Path
 
 from beets import importer
@@ -9,6 +10,7 @@ from nicegui import ui
 
 from upbeet.bootstrap import library
 from upbeet.importing.runner import current_session, start_import
+from upbeet.importing.session import ABORT, UpbeetImportSession
 
 _POLL_INTERVAL = 0.1
 
@@ -63,22 +65,18 @@ def _render_task(
         with ui.row().classes("q-gutter-sm"):
             ui.button("As-is", on_click=lambda: choose(importer.Action.ASIS))
             ui.button("Skip", on_click=lambda: choose(importer.Action.SKIP))
-            ui.button(
-                "Abort",
-                on_click=lambda: choose(importer.Action.ABORT),
-                color="negative",
-            )
+            ui.button("Abort", on_click=lambda: choose(ABORT), color="negative")
 
 
 def _render_duplicate(
-    task: importer.ImportTask,
+    task: importer.SingletonImportTask,
     session: object,
     container: ui.element,
 ) -> None:
     container.clear()
     with container:
         ui.label("Duplicate detected").classes("text-h6")
-        ui.label(f"{task.cur_artist} - {task.cur_album}")
+        ui.label(f"{task.item.artist} - {task.item.title}")
 
         def choose(action: object) -> None:
             session.from_ui.put(action)
@@ -90,26 +88,40 @@ def _render_duplicate(
 
 
 def _start_poll(container: ui.element, status: ui.label) -> None:
+    # The runner drops its reference to the session as soon as run() returns,
+    # so hold onto it here until the completion sentinel has been drained.
+    tracked: UpbeetImportSession | None = None
+    failed = False
+
     def poll() -> None:
-        session = current_session()
+        nonlocal tracked, failed
+        session = current_session() or tracked
         if session is None:
-            status.set_text("No active import session.")
             return
+        if session is not tracked:
+            tracked = session
+            failed = False
 
         try:
-            task = session.to_ui.get_nowait()
-        except Exception:  # noqa: BLE001
+            message = session.to_ui.get_nowait()
+        except queue.Empty:
             return
 
-        if task is None:
-            status.set_text("Import finished.")
-            return
-
-        if isinstance(task, tuple):
-            _, actual_task = task
-            _render_duplicate(actual_task, session, container)
+        if isinstance(message, Exception):
+            failed = True
+            status.set_text(f"Import failed: {message}")
+            ui.notify(f"Import failed: {message}", type="negative")
+            container.clear()
+        elif message is None:
+            tracked = None
+            if not failed:
+                status.set_text("Import finished.")
+            container.clear()
+        elif isinstance(message, tuple):
+            _, duplicate_task = message
+            _render_duplicate(duplicate_task, session, container)
         else:
-            _render_task(task, session, container)
+            _render_task(message, session, container)
 
     ui.timer(interval=_POLL_INTERVAL, callback=poll)
 

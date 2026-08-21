@@ -3,7 +3,7 @@ name = "upbeet"
 version = "0.1.0"
 description = "Frontend for the Beets music tagger/library manager"
 readme = "README.md"
-requires-python = ">=3.14,<3.15"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "beets[chroma]>=2.13.1",
     "nicegui>=3.16.0",
