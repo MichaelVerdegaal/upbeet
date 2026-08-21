@@ -9,6 +9,9 @@ from typing import Any
 from beets import importer
 from beets.util import bytestring_path
 
+ABORT = object()
+"""Sentinel put on ``from_ui`` to unwind a session waiting on a decision."""
+
 
 class UpbeetImportSession(importer.ImportSession):
     """Bridge between beets' blocking ImportSession and NiceGUI's event loop.
@@ -33,25 +36,42 @@ class UpbeetImportSession(importer.ImportSession):
         self.to_ui = to_ui
         self.from_ui = from_ui
 
+    def _wait_for_choice(self) -> Any:
+        """Block until the UI answers, translating ``ABORT`` into an unwind."""
+        choice = self.from_ui.get()
+        if choice is ABORT:
+            raise importer.ImportAbortError
+        return choice
+
     def choose_item(self, task: importer.SingletonImportTask) -> Any:
         self.to_ui.put(task)
-        return self.from_ui.get()
+        return self._wait_for_choice()
 
     def choose_match(self, task: importer.ImportTask) -> Any:
         # Singleton-only pipeline; this should not be reached.
         self.to_ui.put(task)
-        return self.from_ui.get()
+        return self._wait_for_choice()
 
-    def get_duplicate_action(self, task: importer.ImportTask) -> Any:
+    def get_duplicate_action(
+        self,
+        task: importer.ImportTask,
+        found_duplicates: list[Any],
+    ) -> Any:
         self.to_ui.put(("duplicate", task))
-        return self.from_ui.get()
+        return self._wait_for_choice()
 
     def should_resume(self, path: Any) -> bool:
         return False
 
     def run(self) -> None:
-        """Run the session and signal completion on ``to_ui``."""
+        """Run the session, reporting failure then completion on ``to_ui``.
+
+        beets swallows ``ImportAbortError`` inside its own ``run``, so an abort
+        arrives at the UI as an ordinary completion.
+        """
         try:
             super().run()
+        except Exception as exc:  # noqa: BLE001 - surfaced to the browser
+            self.to_ui.put(exc)
         finally:
             self.to_ui.put(None)

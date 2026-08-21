@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from upbeet.importing.session import UpbeetImportSession
+from upbeet.importing.session import ABORT, UpbeetImportSession
 
 _current: UpbeetImportSession | None = None
 _current_lock = threading.Lock()
@@ -84,6 +84,17 @@ def current_session() -> UpbeetImportSession | None:
     """Return the running session, or None if no session is active."""
     with _current_lock:
         return _current
+
+
+def abort_current_session() -> None:
+    """Unwind the running session, if any.
+
+    Safe to call when no session is active or when the importer is not waiting
+    on a decision: the sentinel is consumed by the next decision it reaches.
+    """
+    session = current_session()
+    if session is not None:
+        session.from_ui.put(ABORT)
 
 
 def clear_session() -> None:

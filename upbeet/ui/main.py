@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
-from nicegui import ui
+from nicegui import app, ui
 
+from upbeet.bootstrap import bootstrap
+from upbeet.importing.runner import abort_current_session
 from upbeet.ui.import_view import import_view
 from upbeet.ui.library_view import library_view
 
 
 def main() -> None:
-    """Build the top-level UI."""
+    """Open the beets library and build the top-level UI."""
+    bootstrap()
+
+    # on_delete fires once the browser has failed to reconnect within
+    # ui.run's reconnect_timeout, so a brief network drop does not abort an
+    # import the way on_disconnect would.
+    app.on_delete(abort_current_session)
+
     with ui.tabs().classes("w-full") as tabs:
         library_tab = ui.tab("Library")
         import_tab = ui.tab("Import")
