@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from nicegui import app, ui
 
+# Absolute imports, unlike the rest of the package: NiceGUI's reloader
+# re-imports this entry module as __mp_main__ with no package context, and
+# relative imports raise ImportError there.
 from upbeet.bootstrap import bootstrap
 from upbeet.importing.runner import abort_current_session
 from upbeet.ui.import_view import import_view

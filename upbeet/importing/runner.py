@@ -7,7 +7,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from upbeet.importing.session import ABORT, UpbeetImportSession
+from beets.library import Library
+
+from .overrides import import_config
+from .session import ABORT, UpbeetImportSession
 
 _current: UpbeetImportSession | None = None
 _current_lock = threading.Lock()
@@ -22,7 +25,7 @@ def _run_and_clear(session: UpbeetImportSession) -> None:
 
 
 def start_import(
-    lib: Any,
+    lib: Library,
     paths: list[Path],
     *,
     autotag: bool = False,
@@ -74,8 +77,6 @@ def _run_with_overrides(
     set_fields: dict[str, str],
 ) -> None:
     """Run the session with temporary import config overrides."""
-    from upbeet.importing.overrides import import_config
-
     with import_config(singletons=True, autotag=autotag, set_fields=set_fields):
         _run_and_clear(session)
 
