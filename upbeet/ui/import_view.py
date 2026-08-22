@@ -14,6 +14,11 @@ from nicegui import ui
 from ..bootstrap import library
 from ..importing.runner import current_session, start_import
 from ..importing.session import ABORT, UpbeetImportSession
+from ..suggestions import (
+    genre_suggestions,
+    genres_suggestions,
+    invalidate_suggestions,
+)
 
 _POLL_INTERVAL = 0.1
 
@@ -100,7 +105,12 @@ def _render_duplicate(
                 ui.button(action.text, on_click=lambda a=action: choose(a))
 
 
-def _start_poll(container: ui.element, status: ui.label) -> None:
+def _start_poll(
+    container: ui.element,
+    status: ui.label,
+    genre_input: ui.input,
+    genres_input: ui.input,
+) -> None:
     # The runner drops its reference to the session as soon as run() returns,
     # so hold onto it here until the completion sentinel has been drained.
     tracked: UpbeetImportSession | None = None
@@ -127,6 +137,9 @@ def _start_poll(container: ui.element, status: ui.label) -> None:
             container.clear()
         elif message is None:
             tracked = None
+            invalidate_suggestions()
+            genre_input.set_autocomplete(genre_suggestions())
+            genres_input.set_autocomplete(genres_suggestions())
             if not failed:
                 status.set_text("Import finished.")
             container.clear()
@@ -147,8 +160,12 @@ def import_view() -> None:
         label="Source folder",
         value="",
     ).classes("w-full")
-    genre_input = ui.input(label="genre (path template)").classes("w-full")
-    genres_input = ui.input(label="genres (downstream players)").classes("w-full")
+    genre_input = ui.input(
+        label="genre (path template)", autocomplete=genre_suggestions()
+    ).classes("w-full")
+    genres_input = ui.input(
+        label="genres (downstream players)", autocomplete=genres_suggestions()
+    ).classes("w-full")
     autotag_checkbox = ui.checkbox("Autotag", value=False)
     status = ui.label("No active import session.")
     task_container = ui.column().classes("w-full")
@@ -172,4 +189,4 @@ def import_view() -> None:
 
     ui.button("Start import", on_click=start)
 
-    _start_poll(task_container, status)
+    _start_poll(task_container, status, genre_input, genres_input)
