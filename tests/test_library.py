@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -16,11 +17,37 @@ from upbeet.bootstrap import bootstrap
 from upbeet.ui.library_view import _run_query, _save_item, _set_genres_on_query
 
 
+def _make_silent_mp3(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=mono",
+            "-t",
+            "1",
+            "-acodec",
+            "libmp3lame",
+            "-q:a",
+            "9",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
 def _write_config(config_dir: Path, library_dir: Path, db_path: Path) -> None:
     config_dir.mkdir(parents=True, exist_ok=True)
     config = f"""\
 directory: {library_dir.as_posix()}
 library: {db_path.as_posix()}
+
+paths:
+  default: $artist/$title
+  singleton: $artist/$title
 
 plugins:
   - musicbrainz
@@ -43,15 +70,17 @@ def test_query_and_edit_existing_item() -> None:
         bootstrap_module._library = None
 
         lib = bootstrap()
-        item = Item(
-            db=lib,
-            title="Old Title",
-            artist="Artist",
-            album="Album",
-            year=2024,
-            genres="Rock",
-        )
-        item.add()
+        # _save_item writes tags and moves the file, so the item needs a real
+        # file inside the library directory.
+        source = library_dir / "Artist" / "Old Title.mp3"
+        _make_silent_mp3(source)
+        item = Item.from_path(str(source))
+        item.artist = "Artist"
+        item.title = "Old Title"
+        item.album = "Album"
+        item.year = 2024
+        item.genres = "Rock"
+        lib.add(item)
 
         rows = _run_query("")
         assert len(rows) == 1
@@ -60,6 +89,12 @@ def test_query_and_edit_existing_item() -> None:
         _save_item(int(item.id), {"title": "New Title"})
         rows = _run_query("")
         assert rows[0]["title"] == "New Title"
+
+        # The path template uses $title, so beets relocates the file.
+        moved = library_dir / "Artist" / "New Title.mp3"
+        assert moved.exists()
+        assert not source.exists()
+        assert Path(os.fsdecode(lib.get_item(item.id).path)) == moved
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
