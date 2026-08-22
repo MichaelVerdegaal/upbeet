@@ -30,10 +30,11 @@ def bootstrap() -> Library:
     _library = _open_library(beets.config)
     plugins.send("library_opened", lib=_library)
 
-    if not shutil.which("fpcalc"):
-        _log.warning("fpcalc not found on PATH; chroma fingerprinting is disabled")
+    fpcalc = shutil.which("fpcalc")
+    if fpcalc:
+        _log.debug("fpcalc found at %s", fpcalc)
     else:
-        _log.debug("fpcalc found at %s", shutil.which("fpcalc"))
+        _log.warning("fpcalc not found on PATH; chroma fingerprinting is disabled")
 
     return _library
 
