@@ -53,22 +53,28 @@ def _run_query(query: str) -> list[dict[str, object]]:
     return [_item_to_row(item) for item in lib.items(query)]
 
 
-def _save_item(item_id: int, changes: dict[str, str]) -> bool:
-    """Apply changes to one item, writing tags and then the database.
+def _save_item(item_id: int, changes: dict[str, str]) -> None:
+    """Apply changes to one item, then write, move, and store it.
 
-    Returns:
-        True if the file tags were written, False if the write failed and only
-        the database was updated.
+    Matches ``beet modify``, which calls ``try_sync`` the same way: tags are
+    written first, then beets relocates the file if a path-affecting field
+    changed and writes the row. ``write`` is called directly rather than
+    through ``try_sync(write=True, ...)``, which discards the failure.
+
+    Raises:
+        ValueError: If no item has that id.
+        FileOperationError: If the tags could not be written. The file is left
+            where it is and the database is not touched.
     """
     lib = library()
     item = lib.get_item(item_id)
     if item is None:
         raise ValueError(f"Item {item_id} not found")
-    for field, value in changes.items():
-        item[field] = value
-    written = item.try_write()
-    item.store()
-    return written
+    with lib.transaction():
+        for field, value in changes.items():
+            item[field] = value
+        item.write()
+        item.try_sync(write=False, move=True)
 
 
 def _open_editor(row: dict[str, object]) -> None:
@@ -97,13 +103,8 @@ def _open_editor(row: dict[str, object]) -> None:
                     changes[field] = new_value
             if changes:
                 try:
-                    if _save_item(item_id, changes):
-                        ui.notify("Saved", type="positive")
-                    else:
-                        ui.notify(
-                            "Database updated, but writing tags to the file failed",
-                            type="warning",
-                        )
+                    _save_item(item_id, changes)
+                    ui.notify("Saved", type="positive")
                 except Exception as exc:  # noqa: BLE001
                     ui.notify(f"Save failed: {exc}", type="negative")
             dialog.close()
