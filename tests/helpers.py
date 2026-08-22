@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import beets
+import pytest
 from beets import plugins
 from beets.library import Library
 
 from upbeet import bootstrap as bootstrap_module
 from upbeet.bootstrap import bootstrap
+
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None,
+    reason="ffmpeg generates the audio fixtures; see .claude/hooks/session-start.sh",
+)
 
 
 def make_silent_mp3(path: Path) -> None:

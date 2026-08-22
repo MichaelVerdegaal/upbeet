@@ -20,7 +20,7 @@ from beets.library import Library
 from upbeet.importing.overrides import import_config
 from upbeet.importing.session import UpbeetImportSession
 
-from .helpers import bootstrap_temp_library, make_silent_mp3
+from .helpers import bootstrap_temp_library, make_silent_mp3, needs_ffmpeg
 
 
 def _bootstrap_temp(tmp: Path) -> tuple[Library, Path]:
@@ -76,6 +76,7 @@ def test_bootstrap_loads_plugins(tmp_path: Path) -> None:
     assert "ScrubPlugin" in plugin_names
 
 
+@needs_ffmpeg
 def test_stubbed_import_as_is(tmp_path: Path) -> None:
     lib, inbox_dir = _bootstrap_temp(tmp_path)
     make_silent_mp3(inbox_dir / "Artist - Track.mp3")

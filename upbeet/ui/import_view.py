@@ -103,6 +103,13 @@ def _render_duplicate(
                 ui.button(action.text, on_click=lambda a=action: choose(a))
 
 
+def _refresh_genre_inputs(genre_input: ui.input, genres_input: ui.input) -> None:
+    """Rebuild the suggestion caches once an import has added items."""
+    invalidate_suggestions()
+    genre_input.set_autocomplete(genre_suggestions())
+    genres_input.set_autocomplete(genres_suggestions())
+
+
 def _start_poll(
     container: ui.element,
     status: ui.label,
@@ -116,36 +123,37 @@ def _start_poll(
 
     def poll() -> None:
         nonlocal tracked, failed
+
         session = current_session() or tracked
         if session is None:
             return
         if session is not tracked:
-            tracked = session
-            failed = False
+            tracked, failed = session, False
 
         try:
             message = session.to_ui.get_nowait()
         except queue.Empty:
             return
 
-        if isinstance(message, Exception):
-            failed = True
-            status.set_text(f"Import failed: {message}")
-            ui.notify(f"Import failed: {message}", type="negative")
-            container.clear()
-        elif message is None:
-            tracked = None
-            invalidate_suggestions()
-            genre_input.set_autocomplete(genre_suggestions())
-            genres_input.set_autocomplete(genres_suggestions())
-            if not failed:
-                status.set_text("Import finished.")
-            container.clear()
-        elif isinstance(message, tuple):
-            _, duplicate_task = message
-            _render_duplicate(duplicate_task, session, container)
-        else:
-            _render_task(message, session, container)
+        # The message protocol is the one UpbeetImportSession puts on to_ui:
+        # an exception, the None completion sentinel, a tagged duplicate
+        # prompt, or a task awaiting a choice.
+        match message:
+            case Exception():
+                failed = True
+                status.set_text(f"Import failed: {message}")
+                ui.notify(f"Import failed: {message}", type="negative")
+                container.clear()
+            case None:
+                tracked = None
+                _refresh_genre_inputs(genre_input, genres_input)
+                if not failed:
+                    status.set_text("Import finished.")
+                container.clear()
+            case ("duplicate", duplicate_task):
+                _render_duplicate(duplicate_task, session, container)
+            case task:
+                _render_task(task, session, container)
 
     ui.timer(interval=_POLL_INTERVAL, callback=poll)
 
