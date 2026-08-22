@@ -78,7 +78,13 @@ def start_import(
             args=(session, autotag, set_fields),
             daemon=True,
         )
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError:
+            # _run_session is what releases _current, so without a thread to
+            # run it every later import would report one already running.
+            _current = None
+            raise
         return session
 
 

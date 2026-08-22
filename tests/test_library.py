@@ -9,7 +9,7 @@ from beets.library import Item, Library
 
 from upbeet.ui.library_view import _run_query, _save_item, _set_genres_on_query
 
-from .helpers import bootstrap_temp_library, make_silent_mp3
+from .helpers import bootstrap_temp_library, make_silent_mp3, needs_ffmpeg
 
 
 def _bootstrap_temp(tmp: Path) -> tuple[Library, Path]:
@@ -29,6 +29,7 @@ plugins:
     return bootstrap_temp_library(tmp / "config", config), library_dir
 
 
+@needs_ffmpeg
 def test_query_and_edit_existing_item(tmp_path: Path) -> None:
     lib, library_dir = _bootstrap_temp(tmp_path)
 
