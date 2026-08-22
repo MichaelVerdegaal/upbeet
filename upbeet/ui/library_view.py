@@ -6,6 +6,7 @@ from beets.library import Item
 from nicegui import ui
 
 from ..bootstrap import library
+from ..suggestions import genres_suggestions, invalidate_suggestions
 
 _COLUMNS = [
     {"name": "id", "label": "ID", "field": "id", "sortable": True},
@@ -17,12 +18,16 @@ _COLUMNS = [
 ]
 
 _EDITABLE_FIELDS = ("title", "artist", "album", "year", "genres")
+_GENRE_FIELDS = frozenset({"genre", "genres"})
 
 
-def _format_genres(value: list[str] | str | None) -> str:
-    if isinstance(value, list):
-        return "; ".join(str(v) for v in value)
-    return str(value) if value else ""
+def _format_genres(value: list[str]) -> str:
+    """Join multi-valued genres the way beets formats them for display.
+
+    The model always hands back a list for ``genres`` (empty when unset), and
+    the delimiter belongs to the field, not to Upbeet.
+    """
+    return Item._fields["genres"].format(value)
 
 
 def _field_text(item: Item, field: str) -> str:
@@ -94,6 +99,7 @@ def _open_editor(row: dict[str, object]) -> None:
             inputs[field] = ui.input(
                 label=field.capitalize(),
                 value=_field_text(item, field),
+                autocomplete=genres_suggestions() if field == "genres" else None,
             )
 
         def save() -> None:
@@ -104,6 +110,8 @@ def _open_editor(row: dict[str, object]) -> None:
             if changes:
                 try:
                     _save_item(item_id, changes)
+                    if changes.keys() & _GENRE_FIELDS:
+                        invalidate_suggestions()
                     ui.notify("Saved", type="positive")
                 except Exception as exc:  # noqa: BLE001
                     ui.notify(f"Save failed: {exc}", type="negative")
@@ -148,6 +156,8 @@ def _confirm_set_genres(query_input: ui.input, genres_input: ui.input) -> None:
         def apply() -> None:
             try:
                 count, write_failures = _set_genres_on_query(query, genres)
+                invalidate_suggestions()
+                genres_input.set_autocomplete(genres_suggestions())
                 if write_failures:
                     ui.notify(
                         f"Updated {count} item(s); tags could not be written "
@@ -188,7 +198,9 @@ def library_view() -> None:
 
     with ui.row().classes("q-gutter-sm items-center"):
         ui.button("Query", on_click=refresh)
-        genres_input = ui.input(label="genres").classes("w-64")
+        genres_input = ui.input(
+            label="genres", autocomplete=genres_suggestions()
+        ).classes("w-64")
         ui.button(
             "Set genres",
             on_click=lambda: _confirm_set_genres(query_input, genres_input),
