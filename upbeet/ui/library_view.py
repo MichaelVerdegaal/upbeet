@@ -18,7 +18,6 @@ _COLUMNS = [
 ]
 
 _EDITABLE_FIELDS = ("title", "artist", "album", "year", "genres")
-_GENRE_FIELDS = frozenset({"genre", "genres"})
 
 
 def _format_genres(value: list[str]) -> str:
@@ -54,8 +53,7 @@ def _item_to_row(item: Item) -> dict[str, object]:
 
 
 def _run_query(query: str) -> list[dict[str, object]]:
-    lib = library()
-    return [_item_to_row(item) for item in lib.items(query)]
+    return [_item_to_row(item) for item in library().items(query)]
 
 
 def _save_item(item_id: int, changes: dict[str, str]) -> None:
@@ -84,33 +82,32 @@ def _save_item(item_id: int, changes: dict[str, str]) -> None:
 
 def _open_editor(row: dict[str, object]) -> None:
     item_id = int(row["id"])
-    lib = library()
-    item = lib.get_item(item_id)
+    item = library().get_item(item_id)
     if item is None:
         ui.notify(f"Item {item_id} not found", type="negative")
         return
 
-    changes: dict[str, str] = {}
-
     with ui.dialog() as dialog, ui.card().classes("w-96"):
         ui.label(f"Edit item {item_id}").classes("text-h6")
-        inputs: dict[str, ui.input] = {}
-        for field in _EDITABLE_FIELDS:
-            inputs[field] = ui.input(
+        inputs = {
+            field: ui.input(
                 label=field.capitalize(),
                 value=_field_text(item, field),
                 autocomplete=genres_suggestions() if field == "genres" else None,
             )
+            for field in _EDITABLE_FIELDS
+        }
 
         def save() -> None:
-            for field, input_ in inputs.items():
-                new_value = input_.value
-                if new_value != _field_text(item, field):
-                    changes[field] = new_value
+            changes = {
+                field: input_.value
+                for field, input_ in inputs.items()
+                if input_.value != _field_text(item, field)
+            }
             if changes:
                 try:
                     _save_item(item_id, changes)
-                    if changes.keys() & _GENRE_FIELDS:
+                    if "genres" in changes:
                         invalidate_suggestions()
                     ui.notify("Saved", type="positive")
                 except Exception as exc:  # noqa: BLE001
@@ -146,12 +143,11 @@ def _set_genres_on_query(query: str, genres: str) -> tuple[int, int]:
 def _confirm_set_genres(query_input: ui.input, genres_input: ui.input) -> None:
     query = query_input.value
     genres = genres_input.value
-    lib = library()
-    matched = list(lib.items(query))
+    matched = len(library().items(query))
 
     with ui.dialog() as dialog, ui.card().classes("w-96"):
         ui.label("Set genres").classes("text-h6")
-        ui.label(f'This will set genres to "{genres}" on {len(matched)} item(s).')
+        ui.label(f'This will set genres to "{genres}" on {matched} item(s).')
 
         def apply() -> None:
             try:
@@ -181,16 +177,15 @@ def library_view() -> None:
     """Render the library query/edit interface."""
     ui.label("Library").classes("text-h4")
 
-    rows: list[dict[str, object]] = []
     table = ui.table(
         columns=_COLUMNS,
-        rows=rows,
+        rows=[],
         row_key="id",
         pagination={"rowsPerPage": 50},
     )
     table.on("rowClick", lambda event: _open_editor(event.args[1]))
 
-    query_input = ui.input(label="Query", value="").classes("w-full")
+    query_input = ui.input(label="Query").classes("w-full")
 
     def refresh() -> None:
         table.rows = _run_query(query_input.value)

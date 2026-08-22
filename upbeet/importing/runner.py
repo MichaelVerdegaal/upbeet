@@ -16,12 +16,25 @@ _current: UpbeetImportSession | None = None
 _current_lock = threading.Lock()
 
 
-def _run_and_clear(session: UpbeetImportSession) -> None:
-    """Run the session and clear the module-level reference on completion."""
+def _run_session(
+    session: UpbeetImportSession,
+    autotag: bool,
+    set_fields: dict[str, str],
+) -> None:
+    """Run the session under temporary config overrides, then release it.
+
+    The overrides are applied here, in the importer thread, so the global
+    config is mutated only while the session runs. The reference is dropped
+    after they are restored, so the next session cannot install its own
+    overrides while this one is unwinding.
+    """
+    global _current
     try:
-        session.run()
+        with import_config(singletons=True, autotag=autotag, set_fields=set_fields):
+            session.run()
     finally:
-        clear_session()
+        with _current_lock:
+            _current = None
 
 
 def start_import(
@@ -60,25 +73,13 @@ def start_import(
         if genres:
             set_fields["genres"] = genres
 
-        # Apply config overrides in the importer thread so the global state is
-        # mutated only while the session runs.
         thread = threading.Thread(
-            target=_run_with_overrides,
+            target=_run_session,
             args=(session, autotag, set_fields),
             daemon=True,
         )
         thread.start()
         return session
-
-
-def _run_with_overrides(
-    session: UpbeetImportSession,
-    autotag: bool,
-    set_fields: dict[str, str],
-) -> None:
-    """Run the session with temporary import config overrides."""
-    with import_config(singletons=True, autotag=autotag, set_fields=set_fields):
-        _run_and_clear(session)
 
 
 def current_session() -> UpbeetImportSession | None:
@@ -96,10 +97,3 @@ def abort_current_session() -> None:
     session = current_session()
     if session is not None:
         session.from_ui.put(ABORT)
-
-
-def clear_session() -> None:
-    """Clear the module-level session reference after it ends."""
-    global _current
-    with _current_lock:
-        _current = None

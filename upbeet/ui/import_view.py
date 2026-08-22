@@ -33,10 +33,8 @@ _DUPLICATE_ACTIONS = tuple(
 
 
 def _format_distance(distance: Distance) -> str:
-    parts: list[str] = []
-    for key, value in distance.items():
-        parts.append(f"{key}: {value:.2f}")
-    return "; ".join(parts) if parts else "No penalties"
+    penalties = "; ".join(f"{key}: {value:.2f}" for key, value in distance.items())
+    return penalties or "No penalties"
 
 
 def _render_candidate(
@@ -156,10 +154,7 @@ def import_view() -> None:
     """Render the import interface."""
     ui.label("Import").classes("text-h4")
 
-    path_input = ui.input(
-        label="Source folder",
-        value="",
-    ).classes("w-full")
+    path_input = ui.input(label="Source folder").classes("w-full")
     genre_input = ui.input(
         label="genre (path template)", autocomplete=genre_suggestions()
     ).classes("w-full")
