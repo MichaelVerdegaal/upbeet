@@ -21,11 +21,28 @@ its default config location.
 
 ## Run with Docker Compose
 
-The paths are literal in `compose.yaml`; edit them there to match your host, then:
+`compose.yaml` carries the paths literally; edit them to match your host, then:
 
 ```bash
 docker compose up --build
 ```
+
+## Run with Docker
+
+Without Compose, pass the same configuration on the command line:
+
+```bash
+docker build -t upbeet .
+docker run --rm -p 8080:8080 --user 1000:1000 \
+  -e HOME=/home/michael \
+  -e BEETSDIR=/home/michael/music/beets-config \
+  -v /home/michael/music:/home/michael/music:rw \
+  -v /home/michael/music/_inbox:/home/michael/music/_inbox:ro \
+  upbeet
+```
+
+Each mount uses the same path inside the container as on the host, so an
+absolute path typed into the import screen resolves in both.
 
 ## Configuration
 
@@ -34,14 +51,15 @@ beets looks:
 
 - `BEETSDIR` - the directory holding beets' `config.yaml`. beets resolves relative
   paths in that config, such as `library:`, against it.
-- `HOME` - set in `compose.yaml` so the `~` paths in `config.yaml` expand to the
-  same location inside the container as on the host.
+- `HOME` - the `~` paths in `config.yaml` (`~/music/library`,
+  `~/music/beets-config/beets.db`) expand against it, so it must match the host
+  home for them to resolve to the mounted directories.
 
 ## Documentation
 
 - [Run an import](docs/how-to-run-an-import.md)
 - [Set genres on existing tracks](docs/how-to-set-genres.md)
-- [Why this drives ImportSession directly](docs/explanation/prior-art.md)
+- [Why this drives ImportSession directly](docs/explanation/why-importsession.md)
 
 ## Scope
 
