@@ -17,7 +17,7 @@ RUN groupadd --gid 1000 app \
     && useradd --uid 1000 --gid app --home-dir /app app \
     && chown -R app:app /app
 
-COPY --chown=app:app pyproject.toml uv.lock ./
+COPY --chown=app:app pyproject.toml uv.lock README.md ./
 COPY --chown=app:app upbeet ./upbeet
 
 USER app
