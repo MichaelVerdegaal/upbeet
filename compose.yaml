@@ -1,0 +1,14 @@
+services:
+  upbeet:
+    build: .
+    container_name: upbeet
+    ports:
+      - "8080:8080"
+    user: "1000:1000"
+    environment:
+      # config.yaml uses ~ for its paths, so this must match the host home.
+      - HOME=/home/michael
+      - BEETSDIR=/home/michael/music/beets-config
+    volumes:
+      - /home/michael/music:/home/michael/music:rw
+      - /home/michael/music/_inbox:/home/michael/music/_inbox:ro
