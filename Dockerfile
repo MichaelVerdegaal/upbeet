@@ -12,12 +12,6 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-# compose sets HOME to the host home so beets' ~ paths resolve, but that
-# directory is root-owned in the container and uid 1000 cannot write there.
-# uv creates its cache under $HOME by default, so pin it inside /app, which
-# the app user owns. The build warms this same cache.
-ENV UV_CACHE_DIR=/app/.cache/uv
-
 # Create a non-root user matching the host owner (1000:1000).
 RUN groupadd --gid 1000 app \
     && useradd --uid 1000 --gid app --home-dir /app app \
@@ -30,6 +24,14 @@ USER app
 
 RUN uv sync --no-dev --frozen
 
+# Run straight from the synced venv. `uv run` would re-lock and re-sync on every
+# start (the build already did that with --frozen), which is wasted work and
+# fails when the container has no outbound network. It also writes to
+# $HOME/.cache/uv, and compose sets HOME to the host home, a directory Docker
+# creates root-owned when it mounts /home/michael/music beneath it, so uid 1000
+# cannot write there. Skipping uv at startup avoids both.
+ENV PATH="/app/.venv/bin:$PATH"
+
 EXPOSE 8080
 
-CMD ["uv", "run", "--no-dev", "python", "-m", "upbeet.ui.main"]
+CMD ["python", "-m", "upbeet.ui.main"]
