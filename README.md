@@ -16,15 +16,26 @@ and uses beets as a library rather than reimplementing its data model or query s
 uv run python -m upbeet.ui.main
 ```
 
-Open http://localhost:8080.
+Open http://localhost:8080. `BEETSDIR` applies here too; without it beets uses
+its default config location.
 
 ## Run with Docker Compose
 
-Adjust the host paths in `.env` or set the environment variables, then:
+The paths are literal in `compose.yaml`; edit them there to match your host, then:
 
 ```bash
 docker compose up --build
 ```
+
+## Configuration
+
+Upbeet has no configuration of its own. Two environment variables control where
+beets looks:
+
+- `BEETSDIR` - the directory holding beets' `config.yaml`. beets resolves relative
+  paths in that config, such as `library:`, against it.
+- `HOME` - set in `compose.yaml` so the `~` paths in `config.yaml` expand to the
+  same location inside the container as on the host.
 
 ## Documentation
 

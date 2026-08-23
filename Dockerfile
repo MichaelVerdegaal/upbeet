@@ -12,6 +12,12 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
+# compose sets HOME to the host home so beets' ~ paths resolve, but that
+# directory is root-owned in the container and uid 1000 cannot write there.
+# uv creates its cache under $HOME by default, so pin it inside /app, which
+# the app user owns. The build warms this same cache.
+ENV UV_CACHE_DIR=/app/.cache/uv
+
 # Create a non-root user matching the host owner (1000:1000).
 RUN groupadd --gid 1000 app \
     && useradd --uid 1000 --gid app --home-dir /app app \

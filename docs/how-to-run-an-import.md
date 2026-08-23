@@ -5,12 +5,12 @@ This guide assumes Upbeet is already running and the source music folder is moun
 ## Before you start
 
 - Only one import session runs at a time. If a session is already active, the Start import button is disabled.
-- beets reads its config from the mounted `config.yaml`. Changing config requires a container restart.
+- beets reads its config from the directory named by `BEETSDIR`. Changing the config needs a container restart.
 
 ## Steps
 
 1. Open Upbeet in a browser and select the **Import** tab.
-2. Enter the absolute path to the source folder. The container path must match the host path (for example, `/home/app/music/_inbox/new-music`).
+2. Enter the absolute path to the source folder. The container path must match the host path (for example, `/home/michael/music/_inbox/hiphop-es`).
 3. Fill in **genre** if your path template uses it, and **genres** for downstream players.
 4. Check **Autotag** if you want beets to look up MusicBrainz/AcoustID candidates and show the diff view. Leave it unchecked for quick as-is imports.
 5. Click **Start import**.
