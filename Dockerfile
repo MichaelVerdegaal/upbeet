@@ -1,5 +1,9 @@
 FROM python:3.13-slim
 
+LABEL org.opencontainers.image.title="Upbeet" \
+      org.opencontainers.image.description="A thin browser front-end for beets" \
+      org.opencontainers.image.source="https://github.com/MichaelVerdegaal/upbeet"
+
 # System dependencies required for AcoustID fingerprinting.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -12,25 +16,26 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-# Create a non-root user matching the host owner (1000:1000).
-RUN groupadd --gid 1000 app \
-    && useradd --uid 1000 --gid app --home-dir /app app \
-    && chown -R app:app /app
+COPY pyproject.toml uv.lock README.md ./
+COPY upbeet ./upbeet
 
-COPY --chown=app:app pyproject.toml uv.lock README.md ./
-COPY --chown=app:app upbeet ./upbeet
-
-USER app
-
-RUN uv sync --no-dev --frozen
+# Built as root and left world-readable but not world-writable, so the image
+# runs under whatever uid `docker run --user` supplies. --compile-bytecode
+# writes the .pyc files now, because a uid that does not own /app cannot write
+# __pycache__ later and would retry on every import.
+RUN uv sync --no-dev --frozen --compile-bytecode \
+    && chmod -R a+rX /app
 
 # Run straight from the synced venv. `uv run` would re-lock and re-sync on every
 # start (the build already did that with --frozen), which is wasted work and
-# fails when the container has no outbound network. It also writes to
-# $HOME/.cache/uv, and compose sets HOME to the host home, a directory Docker
-# creates root-owned when it mounts /home/michael/music beneath it, so uid 1000
-# cannot write there. Skipping uv at startup avoids both.
-ENV PATH="/app/.venv/bin:$PATH"
+# fails when the container has no outbound network. HOME is set here so it has a
+# value even under a uid that has no /etc/passwd entry; nothing writes to it.
+ENV PATH="/app/.venv/bin:$PATH" \
+    HOME="/app"
+
+# 1000:1000 is the common single-user Linux host uid, so the image is usable
+# without --user. Pass --user "$(id -u):$(id -g)" for any other host user.
+USER 1000:1000
 
 EXPOSE 8080
 

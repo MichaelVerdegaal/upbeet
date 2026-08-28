@@ -3,6 +3,4 @@
 !pyproject.toml
 !uv.lock
 !upbeet/
-!tests/
 !README.md
-!docs/

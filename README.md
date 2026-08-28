@@ -10,50 +10,92 @@ Upbeet does two things:
 It is built with [NiceGUI](https://nicegui.io/), packaged with [uv](https://docs.astral.sh/uv/),
 and uses beets as a library rather than reimplementing its data model or query syntax.
 
-## Run locally
+## Deploy with Docker
+
+Needs Linux and Docker. Nothing else, and no checkout of this repository.
+
+1. Point Upbeet at the directory holding your beets config and music:
+
+    ```bash
+    export UPBEET_MUSIC_DIR=/home/michael/music
+    ```
+
+2. Run it:
+
+    ```bash
+    docker run -d --name upbeet --restart unless-stopped -p 8080:8080 \
+        --user "$(id -u):$(id -g)" \
+        -e UPBEET_MUSIC_DIR -e HOME \
+        -v "$UPBEET_MUSIC_DIR:$UPBEET_MUSIC_DIR" \
+        ghcr.io/michaelverdegaal/upbeet
+    ```
+
+Open http://localhost:8080.
+
+Copy step 2 as it stands. `-e UPBEET_MUSIC_DIR -e HOME` forward the host's values
+rather than naming them, and `id` supplies the uid, so only step 1 differs
+between hosts.
+
+To update:
+
+```bash
+docker pull ghcr.io/michaelverdegaal/upbeet
+docker rm -f upbeet
+```
+
+then run step 2 again.
+
+## Deploy with Docker Compose
+
+Edit the two values at the top of [`compose.yaml`](compose.yaml), then:
+
+```bash
+docker compose up -d
+```
+
+Update with `docker compose pull && docker compose up -d`.
+
+## Configuration
+
+`UPBEET_MUSIC_DIR` is the only variable Upbeet needs. It is a host path, mounted
+into the container at that same path, so an absolute path typed into the import
+screen means the same thing on both sides. Upbeet expects beets' config
+directory inside it:
+
+```
+/home/michael/music/        <- UPBEET_MUSIC_DIR
+├── beets-config/
+│   ├── config.yaml
+│   └── beets.db
+├── library/
+└── _inbox/
+```
+
+Two optional variables cover setups that do not match:
+
+- `BEETSDIR` - the directory holding `config.yaml`, if it is not
+    `$UPBEET_MUSIC_DIR/beets-config`. beets resolves relative paths in that config,
+    such as `library:`, against it.
+
+- `HOME` - only read if `config.yaml` uses `~` paths (`~/music/library`). It must
+    be the host home those expand against. Writing those paths relative to the
+    config directory instead drops the variable:
+
+    ```yaml
+    directory: ../library
+    library: beets.db
+    ```
+
+Upbeet has no configuration of its own, and stores nothing outside the mount.
+
+## Run from source
 
 ```bash
 uv run python -m upbeet.ui.main
 ```
 
-Open http://localhost:8080. `BEETSDIR` applies here too; without it beets uses
+`UPBEET_MUSIC_DIR` and `BEETSDIR` apply here too; with neither set, beets uses
 its default config location.
-
-## Run with Docker Compose
-
-`compose.yaml` carries the paths literally; edit them to match your host, then:
-
-```bash
-docker compose up --build
-```
-
-## Run with Docker
-
-Without Compose, pass the same configuration on the command line:
-
-```bash
-docker build -t upbeet .
-docker run --rm -p 8080:8080 --user 1000:1000 \
-  -e HOME=/home/michael \
-  -e BEETSDIR=/home/michael/music/beets-config \
-  -v /home/michael/music:/home/michael/music:rw \
-  -v /home/michael/music/_inbox:/home/michael/music/_inbox:ro \
-  upbeet
-```
-
-Each mount uses the same path inside the container as on the host, so an
-absolute path typed into the import screen resolves in both.
-
-## Configuration
-
-Upbeet has no configuration of its own. Two environment variables control where
-beets looks:
-
-- `BEETSDIR` - the directory holding beets' `config.yaml`. beets resolves relative
-  paths in that config, such as `library:`, against it.
-- `HOME` - the `~` paths in `config.yaml` (`~/music/library`,
-  `~/music/beets-config/beets.db`) expand against it, so it must match the host
-  home for them to resolve to the mounted directories.
 
 ## Documentation
 
