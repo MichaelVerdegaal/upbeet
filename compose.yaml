@@ -1,14 +1,26 @@
+# Edit the two values below to match your host, then: docker compose up -d
+#
+# music-dir is the directory holding your beets config and music. It is mounted
+# at the same path inside the container, so absolute paths mean the same thing
+# on both sides.
+x-music-dir: &music-dir /home/michael/music
+# home only matters if your beets config.yaml uses ~ paths. It must be the host
+# home those paths expand against.
+x-home: &home /home/michael
+
 services:
   upbeet:
-    build: .
+    image: ghcr.io/michaelverdegaal/upbeet:latest
     container_name: upbeet
+    restart: unless-stopped
     ports:
       - "8080:8080"
+    # Files land owned by this user. Change it if `id -u` is not 1000.
     user: "1000:1000"
     environment:
-      # config.yaml uses ~ for its paths, so this must match the host home.
-      - HOME=/home/michael
-      - BEETSDIR=/home/michael/music/beets-config
+      UPBEET_MUSIC_DIR: *music-dir
+      HOME: *home
     volumes:
-      - /home/michael/music:/home/michael/music:rw
-      - /home/michael/music/_inbox:/home/michael/music/_inbox:ro
+      - type: bind
+        source: *music-dir
+        target: *music-dir

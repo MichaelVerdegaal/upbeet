@@ -5,7 +5,7 @@ This guide assumes Upbeet is already running and the source music folder is moun
 ## Before you start
 
 - Only one import session runs at a time. If a session is already active, the Start import button is disabled.
-- beets reads its config from the directory named by `BEETSDIR`. Changing the config needs a container restart.
+- beets reads its config from `$UPBEET_MUSIC_DIR/beets-config`, or from `BEETSDIR` if you set it. Changing the config needs a container restart.
 
 ## Steps
 

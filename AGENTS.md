@@ -40,6 +40,14 @@ Build Docker image:
 docker build -t upbeet .
 ```
 
+## Deployment
+
+`.github/workflows/publish.yml` runs the tests, then builds and pushes
+`ghcr.io/michaelverdegaal/upbeet` on every push to `main` and every `v*` tag.
+Deployments pull that image; they do not build from a checkout. `compose.yaml`
+is the deployment file, not a development one, so it references the published
+image rather than `build: .`.
+
 ## Non-goals
 
 No playback, no downstream integrations, no AI, no auth, no multi-user, no
