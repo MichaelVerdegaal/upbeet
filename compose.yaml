@@ -1,4 +1,6 @@
-# Edit the two values below to match your host, then: docker compose up -d
+# Run from a checkout of this repository: the image is built from the Dockerfile
+# next to this file. Edit the two values below to match your host, then:
+# docker compose up -d --build
 #
 # music-dir is the directory holding your beets config and music. It is mounted
 # at the same path inside the container, so absolute paths mean the same thing
@@ -10,7 +12,8 @@ x-home: &home /home/michael
 
 services:
   upbeet:
-    image: ghcr.io/michaelverdegaal/upbeet:latest
+    build: .
+    image: upbeet:local
     container_name: upbeet
     restart: unless-stopped
     ports:

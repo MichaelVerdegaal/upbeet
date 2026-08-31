@@ -47,13 +47,15 @@ then run step 2 again.
 
 ## Deploy with Docker Compose
 
-Edit the two values at the top of [`compose.yaml`](compose.yaml), then:
+This one needs a checkout, because it builds the image from the `Dockerfile` in
+this repository rather than pulling a published one. Edit the two values at the
+top of [`compose.yaml`](compose.yaml), then:
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
-Update with `docker compose pull && docker compose up -d`.
+Update with `git pull && docker compose up -d --build`.
 
 ## Configuration
 

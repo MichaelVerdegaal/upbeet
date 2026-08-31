@@ -44,9 +44,10 @@ docker build -t upbeet .
 
 `.github/workflows/publish.yml` runs the tests, then builds and pushes
 `ghcr.io/michaelverdegaal/upbeet` on every push to `main` and every `v*` tag.
-Deployments pull that image; they do not build from a checkout. `compose.yaml`
-is the deployment file, not a development one, so it references the published
-image rather than `build: .`.
+The `docker run` quick start in the README uses that published image and needs
+no checkout. `compose.yaml` instead builds from the `Dockerfile` in the checkout
+(`build: .`), so a compose deployment tracks the working tree, not the last
+published tag.
 
 ## Non-goals
 
