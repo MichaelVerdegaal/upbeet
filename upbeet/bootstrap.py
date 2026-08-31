@@ -44,6 +44,24 @@ def _resolve_beetsdir() -> str | None:
     return beetsdir
 
 
+def _check_library_directory() -> None:
+    """Fail loudly when the library database's directory is not there.
+
+    beets would otherwise offer to create it interactively, and with no stdin
+    that prompt dies on EOF inside a restart loop. In a container the directory
+    is almost always a mount the deployment forgot, so creating it silently
+    would hide the real problem behind an empty library.
+    """
+    dbpath = Path(os.fsdecode(beets.config["library"].as_filename()))
+    if not dbpath.parent.is_dir():
+        raise RuntimeError(
+            f"The library database directory {dbpath.parent} does not exist. "
+            f"beets config.yaml points its `library` at {dbpath}; either mount "
+            "that directory into the container at the same path or point "
+            "`library` somewhere already mounted."
+        )
+
+
 def bootstrap() -> Library:
     """Load plugins, open the library, and return the Library instance.
 
@@ -63,6 +81,7 @@ def bootstrap() -> Library:
         raise RuntimeError(f"No config.yaml in {beetsdir}.")
 
     beets.config.read()
+    _check_library_directory()
     plugins.load_plugins()
     _library = _open_library(beets.config)
     plugins.send("library_opened", lib=_library)

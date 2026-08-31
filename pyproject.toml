@@ -5,7 +5,12 @@ description = "Frontend for the Beets music tagger/library manager"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "beets[chroma]>=2.13.1",
+    # Extras for the plugins a beets config commonly enables: without them
+    # beets logs an import error at startup and silently drops the plugin. The
+    # `replaygain` extra is deliberately absent: it only adds the GStreamer
+    # backend (pygobject, which needs system GObject headers to build), while
+    # the ffmpeg and mp3gain backends the image ships need no Python package.
+    "beets[chroma,lastgenre,web,fetchart,embedart,lyrics,scrub]>=2.13.1",
     "nicegui>=3.16.0",
 ]
 

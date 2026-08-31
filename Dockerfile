@@ -4,11 +4,13 @@ LABEL org.opencontainers.image.title="Upbeet" \
       org.opencontainers.image.description="A thin browser front-end for beets" \
       org.opencontainers.image.source="https://github.com/MichaelVerdegaal/upbeet"
 
-# System dependencies required for AcoustID fingerprinting.
+# System dependencies: libchromaprint-tools for AcoustID fingerprinting, and
+# ffmpeg and mp3gain for the two replaygain backends a beets config can pick.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libchromaprint-tools \
         ffmpeg \
+        mp3gain \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv.
