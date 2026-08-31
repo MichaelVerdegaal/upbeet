@@ -14,10 +14,16 @@ services:
   upbeet:
     build: .
     image: upbeet:local
+    # The image is only ever built here, never published, so don't let Compose
+    # try to pull `upbeet:local` from a registry first (it fails, and needs a
+    # network at all).
+    pull_policy: build
     container_name: upbeet
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      # Host port 8317 to stay clear of the crowded 8080; the app itself still
+      # listens on 8080 inside the container.
+      - "8317:8080"
     # Files land owned by this user. Change it if `id -u` is not 1000.
     user: "1000:1000"
     environment:
