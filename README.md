@@ -60,37 +60,114 @@ Update with `git pull && docker compose up -d --build`.
 ## Configuration
 
 `UPBEET_MUSIC_DIR` is the only variable Upbeet needs. It is a host path, mounted
-into the container at that same path, so an absolute path typed into the import
-screen means the same thing on both sides. Upbeet expects beets' config
-directory inside it:
+into the container at that same path, so an absolute path means the same thing on
+both sides. Hold onto that identity: a path that resolves on the host resolves to
+the same place in the container. Every other setting below is about making the
+paths agree with it.
+
+Three places have to point at the same music and config:
+
+- the deployment: `UPBEET_MUSIC_DIR`, the bind mount, and the uid the container
+    runs as (`--user`, or `user:` in `compose.yaml`);
+- beets' own `config.yaml`: `directory:`, `library:`, and `import.log:`;
+- two variables for setups that do not follow the default layout: `BEETSDIR` and
+    `HOME`.
+
+### A worked example
+
+One Linux host, user `michael`, uid and gid 1000. Music, database, and config all
+live under one directory:
 
 ```
 /home/michael/music/        <- UPBEET_MUSIC_DIR
 ├── beets-config/
 │   ├── config.yaml
-│   └── beets.db
-├── library/
-└── _inbox/
+│   ├── beets.db
+│   └── import.log
+├── library/                <- the tagged, filed music
+└── _inbox/                 <- drop new music here to import it
 ```
 
-Two optional variables cover setups that do not match:
+`UPBEET_MUSIC_DIR` is `/home/michael/music`. In `compose.yaml` that is the one
+value the two anchors and the bind mount derive from:
 
-- `BEETSDIR` - the directory holding `config.yaml`, if it is not
-    `$UPBEET_MUSIC_DIR/beets-config`. beets resolves relative paths in that config,
-    such as `library:`, against it.
+```yaml
+x-music-dir: &music-dir /home/michael/music
 
-- `HOME` - only read if `config.yaml` uses `~` paths (`~/music/library`). It must
-    be the host home those expand against. Writing those paths relative to the
-    config directory instead drops the variable:
+services:
+  upbeet:
+    user: "1000:1000"
+    environment:
+      UPBEET_MUSIC_DIR: *music-dir
+    volumes:
+      - type: bind
+        source: *music-dir
+        target: *music-dir
+```
+
+`config.yaml` names its paths in full, each one under
+`/home/michael/music`:
+
+```yaml
+directory: /home/michael/music/library
+library: /home/michael/music/beets-config/beets.db
+import:
+  log: /home/michael/music/beets-config/import.log
+```
+
+Every path there sits under the one directory the mount exposes, so each resolves
+to the same place inside the container as on the host. Nothing points at a home
+directory, so `HOME` is not needed and nothing depends on where beets is
+installed, so `BEETSDIR` is not either.
+
+### How config.yaml paths are interpreted
+
+- Relative paths resolve against `BEETSDIR`, the directory holding `config.yaml`.
+    Upbeet sets `BEETSDIR` to `$UPBEET_MUSIC_DIR/beets-config`, so the worked
+    example can drop the repetition:
 
     ```yaml
     directory: ../library
     library: beets.db
+    import:
+      log: import.log
     ```
 
-Every path in `config.yaml` must exist inside the container. A `library:` whose
-directory is not mounted makes Upbeet stop at startup with the missing path
-named, rather than opening an empty library somewhere else.
+- Absolute paths are used verbatim. They work as long as they fall under
+    `UPBEET_MUSIC_DIR`, the only host path the container can see.
+
+- `~` expands against `HOME`. Inside the container `HOME` is `/app`, so `~` paths
+    break unless you forward the host home (`-e HOME`) and it too sits under the
+    mount. Prefer relative or absolute paths and leave `HOME` unset.
+
+Every path must exist inside the container. A `library:` whose directory is not
+mounted makes Upbeet stop at startup with the missing path named, rather than
+opening an empty library somewhere else.
+
+### Migrating an existing beets library
+
+A stock beets install keeps `config.yaml` at `~/.config/beets/`, the database
+beside it, and `directory:` pointing at wherever the music already is. Two things
+carry stale paths into a fresh container: the `directory:` and `library:` lines,
+and the absolute path beets has stored for every track in the database.
+
+1. Pick the host directory that already holds your music as `UPBEET_MUSIC_DIR`.
+    Because the mount keeps that path identical in the container, the track paths
+    in the database still resolve. If music and config sit in different trees,
+    choose a parent that contains both.
+
+2. Copy `config.yaml` and the database into `$UPBEET_MUSIC_DIR/beets-config/`, or
+    point `BEETSDIR` at their current directory and mount that directory too.
+
+3. Rewrite `directory:` and `library:` to absolute paths under
+    `$UPBEET_MUSIC_DIR`, or to paths relative to the config directory. Drop any
+    `~` and any path left over from the old location.
+
+4. Start Upbeet. If a path is wrong it stops at startup and names it.
+
+Moving the audio files themselves to a new location is a separate step: the
+database stores each track's absolute path, so run `beet update` or `beet move`
+on the host first. Upbeet does not relocate an existing library for you.
 
 ### Plugins
 

@@ -29,6 +29,15 @@ def _format_genres(value: list[str]) -> str:
     return Item._fields["genres"].format(value)
 
 
+def _split_genres(text: str) -> list[str]:
+    """Split a displayed genres string back into its individual values.
+
+    The inverse of ``_format_genres``, so a genre picked from
+    ``genres_suggestions`` can be matched against a row's formatted value.
+    """
+    return Item._fields["genres"].parse(text)
+
+
 def _field_text(item: Item, field: str) -> str:
     """Render a field the way the editor input shows it.
 
@@ -87,14 +96,14 @@ def _open_editor(row: dict[str, object]) -> None:
         ui.notify(f"Item {item_id} not found", type="negative")
         return
 
-    with ui.dialog() as dialog, ui.card().classes("w-96"):
+    with ui.dialog() as dialog, ui.card().classes("w-[40rem] max-w-full"):
         ui.label(f"Edit item {item_id}").classes("text-h6")
         inputs = {
             field: ui.input(
                 label=field.capitalize(),
                 value=_field_text(item, field),
                 autocomplete=genres_suggestions() if field == "genres" else None,
-            )
+            ).classes("w-full")
             for field in _EDITABLE_FIELDS
         }
 
@@ -140,7 +149,9 @@ def _set_genres_on_query(query: str, genres: str) -> tuple[int, int]:
     return len(items), write_failures
 
 
-def _confirm_set_genres(query_input: ui.input, genres_input: ui.input) -> None:
+def _confirm_set_genres(
+    query_input: ui.input, genres_input: ui.input, genre_filter: ui.select
+) -> None:
     query = query_input.value
     genres = genres_input.value
     matched = len(library().items(query))
@@ -154,6 +165,7 @@ def _confirm_set_genres(query_input: ui.input, genres_input: ui.input) -> None:
                 count, write_failures = _set_genres_on_query(query, genres)
                 invalidate_suggestions()
                 genres_input.set_autocomplete(genres_suggestions())
+                genre_filter.set_options(genres_suggestions())
                 if write_failures:
                     ui.notify(
                         f"Updated {count} item(s); tags could not be written "
@@ -177,6 +189,37 @@ def library_view() -> None:
     """Render the library query/edit interface."""
     ui.label("Library").classes("text-h4")
 
+    def refresh() -> None:
+        rows = _run_query(query_input.value)
+        genre = genre_filter.value
+        if genre:
+            rows = [row for row in rows if genre in _split_genres(row["genres"])]
+        table.rows = rows
+        table.update()
+
+    # Controls sit above the table so they stay reachable without scrolling
+    # past a long result set.
+    query_input = ui.input(label="Query").classes("w-full")
+
+    with ui.row().classes("q-gutter-sm items-center"):
+        ui.button("Query", on_click=refresh)
+        genre_filter = ui.select(
+            options=genres_suggestions(),
+            label="Genre",
+            clearable=True,
+            with_input=True,
+            on_change=refresh,
+        ).classes("w-64")
+        genres_input = ui.input(
+            label="genres", autocomplete=genres_suggestions()
+        ).classes("w-64")
+        ui.button(
+            "Set genres",
+            on_click=lambda: _confirm_set_genres(
+                query_input, genres_input, genre_filter
+            ),
+        )
+
     table = ui.table(
         columns=_COLUMNS,
         rows=[],
@@ -184,19 +227,22 @@ def library_view() -> None:
         pagination={"rowsPerPage": 50},
     )
     table.on("rowClick", lambda event: _open_editor(event.args[1]))
+    # Quasar keeps its pager at the bottom; mirror the page controls into the
+    # top slot so navigation is reachable without scrolling to the last row.
+    # The slot scope carries the same pager state and functions as the footer.
+    table.add_slot(
+        "top-right",
+        r"""
+        <q-btn flat dense round icon="first_page"
+            :disable="props.isFirstPage" @click="props.firstPage" />
+        <q-btn flat dense round icon="chevron_left"
+            :disable="props.isFirstPage" @click="props.prevPage" />
+        <span class="q-mx-sm">{{ props.pagination.page }} / {{ props.pagesNumber }}</span>
+        <q-btn flat dense round icon="chevron_right"
+            :disable="props.isLastPage" @click="props.nextPage" />
+        <q-btn flat dense round icon="last_page"
+            :disable="props.isLastPage" @click="props.lastPage" />
+        """,
+    )
 
-    query_input = ui.input(label="Query").classes("w-full")
-
-    def refresh() -> None:
-        table.rows = _run_query(query_input.value)
-        table.update()
-
-    with ui.row().classes("q-gutter-sm items-center"):
-        ui.button("Query", on_click=refresh)
-        genres_input = ui.input(
-            label="genres", autocomplete=genres_suggestions()
-        ).classes("w-64")
-        ui.button(
-            "Set genres",
-            on_click=lambda: _confirm_set_genres(query_input, genres_input),
-        )
+    refresh()

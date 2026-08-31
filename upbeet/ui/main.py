@@ -38,4 +38,4 @@ if __name__ in {"__main__", "__mp_main__"}:
     main()
     # reload spawns a second process that re-runs bootstrap() and watches the
     # source tree, neither of which a container wants.
-    ui.run(host="0.0.0.0", port=8080, title="Upbeet", reload=False)
+    ui.run(host="0.0.0.0", port=8080, title="Upbeet", dark=True, reload=False)
