@@ -88,6 +88,21 @@ Two optional variables cover setups that do not match:
     library: beets.db
     ```
 
+Every path in `config.yaml` must exist inside the container. A `library:` whose
+directory is not mounted makes Upbeet stop at startup with the missing path
+named, rather than opening an empty library somewhere else.
+
+### Plugins
+
+The image ships the dependencies for the beets plugins most configs enable:
+`chroma`, `lastgenre`, `web`, `fetchart`, `embedart`, `lyrics` and `scrub`.
+Anything else in your `plugins:` line still loads if it is pure beets, but a
+plugin needing a package that is not installed is skipped with an error in the
+container log.
+
+For `replaygain`, set `backend: ffmpeg` or `backend: mp3gain` - both commands are
+in the image. The GStreamer backend is not.
+
 Upbeet has no configuration of its own, and stores nothing outside the mount.
 
 ## Run from source
