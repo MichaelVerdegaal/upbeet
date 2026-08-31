@@ -23,14 +23,14 @@ Needs Linux and Docker. Nothing else, and no checkout of this repository.
 2. Run it:
 
     ```bash
-    docker run -d --name upbeet --restart unless-stopped -p 8080:8080 \
+    docker run -d --name upbeet --restart unless-stopped -p 8317:8080 \
         --user "$(id -u):$(id -g)" \
         -e UPBEET_MUSIC_DIR -e HOME \
         -v "$UPBEET_MUSIC_DIR:$UPBEET_MUSIC_DIR" \
         ghcr.io/michaelverdegaal/upbeet
     ```
 
-Open http://localhost:8080.
+Open http://localhost:8317.
 
 Copy step 2 as it stands. `-e UPBEET_MUSIC_DIR -e HOME` forward the host's values
 rather than naming them, and `id` supplies the uid, so only step 1 differs
