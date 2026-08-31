@@ -6,18 +6,40 @@ from beets.library import Item
 from nicegui import ui
 
 from ..bootstrap import library
-from ..suggestions import genres_suggestions, invalidate_suggestions
+from ..suggestions import (
+    album_suggestions,
+    albumartist_suggestions,
+    genres_suggestions,
+    invalidate_suggestions,
+)
 
 _COLUMNS = [
     {"name": "id", "label": "ID", "field": "id", "sortable": True},
     {"name": "title", "label": "Title", "field": "title", "sortable": True},
     {"name": "artist", "label": "Artist", "field": "artist", "sortable": True},
+    {
+        "name": "albumartist",
+        "label": "Album artist",
+        "field": "albumartist",
+        "sortable": True,
+    },
     {"name": "album", "label": "Album", "field": "album", "sortable": True},
     {"name": "year", "label": "Year", "field": "year", "sortable": True},
     {"name": "genres", "label": "Genres", "field": "genres", "sortable": True},
 ]
 
-_EDITABLE_FIELDS = ("title", "artist", "album", "year", "genres")
+_EDITABLE_FIELDS = ("title", "artist", "albumartist", "album", "year", "genres")
+
+# Editable fields backed by a live autocomplete drawn from the library. The
+# value is the function that returns that field's current distinct values.
+_AUTOCOMPLETE = {
+    "albumartist": albumartist_suggestions,
+    "album": album_suggestions,
+    "genres": genres_suggestions,
+}
+
+# Labels for fields whose capitalized name reads badly.
+_FIELD_LABELS = {"albumartist": "Album artist"}
 
 
 def _format_genres(value: list[str]) -> str:
@@ -55,6 +77,7 @@ def _item_to_row(item: Item) -> dict[str, object]:
         "id": item.get("id"),
         "title": item.get("title") or "",
         "artist": item.get("artist") or "",
+        "albumartist": item.get("albumartist") or "",
         "album": item.get("album") or "",
         "year": item.get("year") or "",
         "genres": _format_genres(item.get("genres")),
@@ -100,9 +123,9 @@ def _open_editor(row: dict[str, object]) -> None:
         ui.label(f"Edit item {item_id}").classes("text-h6")
         inputs = {
             field: ui.input(
-                label=field.capitalize(),
+                label=_FIELD_LABELS.get(field, field.capitalize()),
                 value=_field_text(item, field),
-                autocomplete=genres_suggestions() if field == "genres" else None,
+                autocomplete=_AUTOCOMPLETE[field]() if field in _AUTOCOMPLETE else None,
             ).classes("w-full")
             for field in _EDITABLE_FIELDS
         }
@@ -116,7 +139,7 @@ def _open_editor(row: dict[str, object]) -> None:
             if changes:
                 try:
                     _save_item(item_id, changes)
-                    if "genres" in changes:
+                    if changes.keys() & _AUTOCOMPLETE.keys():
                         invalidate_suggestions()
                     ui.notify("Saved", type="positive")
                 except Exception as exc:  # noqa: BLE001

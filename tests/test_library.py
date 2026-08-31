@@ -7,6 +7,11 @@ from pathlib import Path
 
 from beets.library import Item, Library
 
+from upbeet.suggestions import (
+    album_suggestions,
+    albumartist_suggestions,
+    invalidate_suggestions,
+)
 from upbeet.ui.library_view import _run_query, _save_item, _set_genres_on_query
 
 from .helpers import bootstrap_temp_library, make_silent_mp3, needs_ffmpeg
@@ -79,6 +84,29 @@ def test_set_genres_on_query(tmp_path: Path) -> None:
 
     rows = _run_query("")
     assert {row["genres"] for row in rows} == {"Hip-Hop; Spanish Hip-Hop"}
+
+
+def test_albumartist_edit_and_suggestions(tmp_path: Path) -> None:
+    lib, _ = _bootstrap_temp(tmp_path)
+    # A DJ set filed under a festival presenter: artist is the performer,
+    # albumartist is the festival, album is the festival edition.
+    Item(
+        db=lib,
+        title="Ceeya & Nemesis at Let It Roll 2024",
+        artist="Ceeya & Nemesis",
+        albumartist="Let It Roll",
+        album="Let It Roll 2024",
+        year=2024,
+    ).add()
+
+    rows = _run_query("")
+    assert rows[0]["albumartist"] == "Let It Roll"
+
+    # Suggestions read straight from the library, so the values just added
+    # show up once the cache is rebuilt.
+    invalidate_suggestions()
+    assert album_suggestions() == ["Let It Roll 2024"]
+    assert albumartist_suggestions() == ["Let It Roll"]
 
 
 if __name__ == "__main__":
