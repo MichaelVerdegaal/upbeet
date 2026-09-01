@@ -14,7 +14,12 @@ from upbeet.suggestions import (
     artists_suggestions,
     invalidate_suggestions,
 )
-from upbeet.ui.library_view import _run_query, _save_item, _set_genres_on_ids
+from upbeet.ui.library_view import (
+    _filter_rows,
+    _run_query,
+    _save_item,
+    _set_genres_on_ids,
+)
 
 from .helpers import bootstrap_temp_library, make_silent_mp3, needs_ffmpeg
 
@@ -34,6 +39,36 @@ plugins:
   - musicbrainz
 """
     return bootstrap_temp_library(tmp / "config", config), library_dir
+
+
+def test_filter_rows_no_genre_keeps_only_untagged() -> None:
+    rows = [
+        {"id": 1, "genres": "Rock"},
+        {"id": 2, "genres": ""},
+        {"id": 3, "genres": "Jazz; Rock"},
+    ]
+
+    kept = _filter_rows(rows, genres=None, no_genre=True)
+    assert [row["id"] for row in kept] == [2]
+
+    # The no-genre mode wins over a chosen genre: an untagged row can't match.
+    kept = _filter_rows(rows, genres=["Rock"], no_genre=True)
+    assert [row["id"] for row in kept] == [2]
+
+
+def test_filter_rows_positive_genre_match() -> None:
+    rows = [
+        {"id": 1, "genres": "Rock"},
+        {"id": 2, "genres": ""},
+        {"id": 3, "genres": "Jazz; Rock"},
+    ]
+
+    # No filter at all keeps everything.
+    assert _filter_rows(rows, genres=None, no_genre=False) == rows
+    assert _filter_rows(rows, genres=[], no_genre=False) == rows
+
+    kept = _filter_rows(rows, genres=["Rock"], no_genre=False)
+    assert [row["id"] for row in kept] == [1, 3]
 
 
 @needs_ffmpeg
