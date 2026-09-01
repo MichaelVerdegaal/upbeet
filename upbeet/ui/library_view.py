@@ -173,18 +173,18 @@ def _open_editor(
     row: dict[str, object],
     on_close: Callable[[], None] | None = None,
     set_editor_open: Callable[[bool], None] | None = None,
+    on_navigate: Callable[[int], dict[str, object] | None] | None = None,
 ) -> None:
-    item_id = int(row["id"])
-    item = library().get_item(item_id)
+    item = library().get_item(int(row["id"]))
     if item is None:
-        ui.notify(f"Item {item_id} not found", type="negative")
+        ui.notify(f"Item {row['id']} not found", type="negative")
         return
 
     if set_editor_open is not None:
         set_editor_open(True)
 
     with ui.dialog() as dialog, ui.card().classes("w-[40rem] max-w-full"):
-        ui.label(f"Edit item {item_id}").classes("text-h6")
+        title_label = ui.label(f"Edit item {item['id']}").classes("text-h6")
         inputs: dict[str, ui.input] = {}
         for field in _EDITABLE_FIELDS:
             inputs[field] = ui.input(
@@ -198,7 +198,20 @@ def _open_editor(
             if field in _HINTS:
                 inputs[field].tooltip(_HINTS[field])
 
+        # The dialog stays open while the cursor moves between rows, so the item
+        # being edited (and thus the baseline that ``save`` diffs against) lives
+        # in a mutable cell that ``_load`` swaps.
+        current = {"item": item}
+
+        def _load(new_item: Item) -> None:
+            current["item"] = new_item
+            title_label.set_text(f"Edit item {new_item['id']}")
+            for field, input_ in inputs.items():
+                input_.set_value(_field_text(new_item, field))
+
         def save() -> None:
+            item = current["item"]
+            item_id = int(item["id"])
             changes = {
                 field: input_.value
                 for field, input_ in inputs.items()
@@ -214,11 +227,27 @@ def _open_editor(
                     ui.notify(f"Save failed: {exc}", type="negative")
             dialog.close()
 
+        def navigate(delta: int) -> None:
+            # Left/Right step to the adjacent row and reload the editor in place.
+            # Unsaved edits in the current fields are dropped, same as Cancel.
+            if on_navigate is None:
+                return
+            new_row = on_navigate(delta)
+            if new_row is None:
+                return
+            new_item = library().get_item(int(new_row["id"]))
+            if new_item is not None:
+                _load(new_item)
+
         # Ctrl+Enter (Cmd+Enter on macOS) saves from any field, so a power user
-        # can edit and commit without reaching for the Save button.
+        # can edit and commit without reaching for the Save button. Left/Right
+        # move between rows; ``.prevent`` keeps them from also nudging the text
+        # caret so a keypress is unambiguously "next/previous row".
         for input_ in inputs.values():
             input_.on("keydown.ctrl.enter", save)
             input_.on("keydown.meta.enter", save)
+            input_.on("keydown.left.prevent", lambda: navigate(-1))
+            input_.on("keydown.right.prevent", lambda: navigate(1))
 
         with ui.row().classes("justify-end"):
             ui.button("Cancel", on_click=dialog.close)
@@ -264,11 +293,13 @@ def _set_genres_on_ids(ids: list[int], genres: str) -> tuple[int, int]:
 
 def _confirm_set_genres(
     rows: list[dict[str, object]],
-    genres_input: ui.input,
-    genre_filter: ui.select,
+    genre_select: ui.select,
     on_done: Callable[[], None],
 ) -> None:
-    genres = genres_input.value
+    # The one multi-select both filters the view and names the genres to write,
+    # so its selected values are what "Set genres" applies. Join them the way
+    # beets formats the field so ``_set_genres_on_ids`` parses them back out.
+    genres = _format_multi("genres", genre_select.value or [])
     ids = [int(row["id"]) for row in rows]
     matched = len(ids)
 
@@ -283,8 +314,7 @@ def _confirm_set_genres(
             try:
                 count, write_failures = _set_genres_on_ids(ids, genres)
                 invalidate_suggestions()
-                genres_input.set_autocomplete(genres_suggestions())
-                genre_filter.set_options(genres_suggestions())
+                genre_select.set_options(genres_suggestions())
                 if write_failures:
                     ui.notify(
                         f"Updated {count} item(s); tags could not be written "
@@ -344,15 +374,33 @@ def library_view() -> None:
 
     def refresh(reset: bool = True) -> None:
         rows = _run_query(query_input.value)
-        genre = genre_filter.value
-        if genre:
+        selected = set(genre_select.value or [])
+        if selected:
             rows = [
-                row for row in rows if genre in _split_multi("genres", row["genres"])
+                row
+                for row in rows
+                if selected & set(_split_multi("genres", row["genres"]))
             ]
         table.rows = rows
         if reset:
             nav["index"] = 0
         _highlight()
+
+    def navigate_editor(delta: int) -> dict[str, object] | None:
+        """Move the cursor one row while the editor is open, returning that row.
+
+        Used by the edit dialog's Left/Right keys. Returns ``None`` at either
+        end (or on an empty table) so the editor keeps showing the same row.
+        """
+        rows = table.rows
+        if not rows:
+            return None
+        new_index = max(0, min(nav["index"] + delta, len(rows) - 1))
+        if new_index == nav["index"]:
+            return None
+        nav["index"] = new_index
+        _highlight()
+        return rows[new_index]
 
     def open_row(row: dict[str, object]) -> None:
         rows = table.rows
@@ -364,11 +412,13 @@ def library_view() -> None:
             row,
             on_close=lambda: refresh(reset=False),
             set_editor_open=lambda value: nav.__setitem__("editor_open", value),
+            on_navigate=navigate_editor,
         )
 
     def handle_key(event) -> None:
-        # Arrow keys move the cursor; Enter edits the current row. The keyboard
-        # ignores form fields, so these never fight typing in an input.
+        # Up/Down move the cursor one row; Left/Right page the table; Enter edits
+        # the current row. The keyboard ignores form fields, so these never fight
+        # typing in an input.
         if nav["editor_open"] or not table.rows or not event.action.keydown:
             return
         if event.key.arrow_down:
@@ -377,31 +427,45 @@ def library_view() -> None:
         elif event.key.arrow_up:
             nav["index"] -= 1
             _highlight()
+        elif event.key.arrow_right:
+            # Step the cursor a full page forward; _highlight() clamps it and
+            # follows the page so the move lands on the next page's first row.
+            per_page = table.pagination.get("rowsPerPage") or len(table.rows)
+            nav["index"] += per_page
+            _highlight()
+        elif event.key.arrow_left:
+            per_page = table.pagination.get("rowsPerPage") or len(table.rows)
+            nav["index"] -= per_page
+            _highlight()
         elif event.key.enter:
             open_row(table.rows[nav["index"]])
 
     ui.keyboard(on_key=handle_key)
 
     # Controls sit above the table so they stay reachable without scrolling
-    # past a long result set.
-    query_input = ui.input(label="Query").classes("w-full")
+    # past a long result set. The query box and its button share a row.
+    with ui.row().classes("w-full items-center no-wrap"):
+        query_input = ui.input(label="Query").classes("grow")
+        ui.button("Query", on_click=lambda: refresh())
+    # Enter in the query box runs the query. The global keyboard ignores inputs,
+    # so this per-element handler is what fires while focus is in the box.
+    query_input.on("keydown.enter", lambda: refresh())
 
     with ui.row().classes("q-gutter-sm items-center"):
-        ui.button("Query", on_click=lambda: refresh())
-        genre_filter = ui.select(
+        # One multi-select does both jobs: the chosen genres filter the view
+        # (a row matches if it has any of them) and are what "Set genres" writes.
+        genre_select = ui.select(
             options=genres_suggestions(),
-            label="Genre",
+            label="Genres",
+            multiple=True,
             clearable=True,
             with_input=True,
             on_change=lambda: refresh(),
         ).classes("w-64")
-        genres_input = ui.input(
-            label="genres", autocomplete=genres_suggestions()
-        ).classes("w-64")
         ui.button(
             "Set genres",
             on_click=lambda: _confirm_set_genres(
-                table.rows, genres_input, genre_filter, lambda: refresh(reset=False)
+                table.rows, genre_select, lambda: refresh(reset=False)
             ),
         )
 
