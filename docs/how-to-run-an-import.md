@@ -10,8 +10,8 @@ This guide assumes Upbeet is already running and the source music folder is moun
 ## Steps
 
 1. Open Upbeet in a browser and select the **Import** tab.
-2. Enter the absolute path to the source folder. The container path must match the host path (for example, `/home/michael/music/_inbox/hiphop-es`).
-3. Fill in **genre** if your path template uses it, and **genres** for downstream players.
+2. Enter the absolute path to the source folder. The field starts at your `_inbox` and suggests the folders under it, so you can usually pick from the list. The container path must match the host path (for example, `/home/michael/music/_inbox/hiphop-es`).
+3. Fill in **Genre** if your path template uses it, and **Genres** for downstream players. Hover either field for a reminder of its format and purpose.
 4. Check **Autotag** if you want beets to look up MusicBrainz/AcoustID candidates and show the diff view. Leave it unchecked for quick as-is imports.
 5. Click **Start import**.
 6. If Autotag is on, Upbeet shows each track with its candidates. Choose:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import queue
 from collections.abc import Callable
 from pathlib import Path
@@ -12,6 +13,7 @@ from beets.autotag import Distance, TrackMatch
 from nicegui import ui
 
 from ..bootstrap import library
+from ..folders import folder_suggestions, source_root
 from ..importing.runner import current_session, start_import
 from ..importing.session import ABORT, UpbeetImportSession
 from ..suggestions import (
@@ -103,18 +105,31 @@ def _render_duplicate(
                 ui.button(action.text, on_click=lambda a=action: choose(a))
 
 
-def _refresh_genre_inputs(genre_input: ui.input, genres_input: ui.input) -> None:
-    """Rebuild the suggestion caches once an import has added items."""
+def _refresh_suggestions(
+    path_input: ui.input,
+    genre_input: ui.input,
+    genres_input: ui.input,
+    root: Path | None,
+) -> None:
+    """Refresh every input's suggestions once an import has added items.
+
+    The genre caches are library-derived and now hold the new values; the
+    imported folders have moved out of the inbox, so the source suggestions are
+    rebuilt from disk too.
+    """
     invalidate_suggestions()
     genre_input.set_autocomplete(genre_suggestions())
     genres_input.set_autocomplete(genres_suggestions())
+    path_input.set_autocomplete(folder_suggestions(root))
 
 
 def _start_poll(
     container: ui.element,
     status: ui.label,
+    path_input: ui.input,
     genre_input: ui.input,
     genres_input: ui.input,
+    root: Path | None,
 ) -> None:
     # The runner drops its reference to the session as soon as run() returns,
     # so hold onto it here until the completion sentinel has been drained.
@@ -146,7 +161,7 @@ def _start_poll(
                 container.clear()
             case None:
                 tracked = None
-                _refresh_genre_inputs(genre_input, genres_input)
+                _refresh_suggestions(path_input, genre_input, genres_input, root)
                 if not failed:
                     status.set_text("Import finished.")
                 container.clear()
@@ -161,15 +176,42 @@ def _start_poll(
 def import_view() -> None:
     """Render the import interface."""
     ui.label("Import").classes("text-h4")
+    ui.label(
+        "Add music from a folder to your library. Only the source folder is required."
+    ).classes("text-caption")
 
-    path_input = ui.input(label="Source folder").classes("w-full")
+    root = source_root()
+    path_placeholder = f"{root / 'my-folder'}" if root else "/music/_inbox/my-folder"
+    path_input = ui.input(
+        label="Source folder",
+        placeholder=path_placeholder,
+        value=f"{root}{os.sep}" if root else "",
+        autocomplete=folder_suggestions(root),
+    ).classes("w-full")
+    path_input.tooltip(
+        "Absolute path to the folder to import. Inside Docker it must match the "
+        "host path."
+    )
+
     genre_input = ui.input(
-        label="genre (path template)", autocomplete=genre_suggestions()
+        label="Genre", placeholder="Techno", autocomplete=genre_suggestions()
     ).classes("w-full")
+    genre_input.tooltip(
+        "A single value written to each track. Fill this in only if your beets "
+        "path template uses $genre to file music into folders."
+    )
     genres_input = ui.input(
-        label="genres (downstream players)", autocomplete=genres_suggestions()
+        label="Genres", placeholder="Rock; Jazz", autocomplete=genres_suggestions()
     ).classes("w-full")
+    genres_input.tooltip(
+        "One or more genres separated by '; ', written as tags for downstream "
+        "players (Navidrome, Symfonium) to browse by."
+    )
     autotag_checkbox = ui.checkbox("Autotag", value=False)
+    autotag_checkbox.tooltip(
+        "On: look up MusicBrainz/AcoustID matches and confirm each track from a "
+        "diff. Off: import files as-is without changing tags."
+    )
     status = ui.label("No active import session.")
     task_container = ui.column().classes("w-full")
 
@@ -192,4 +234,4 @@ def import_view() -> None:
 
     ui.button("Start import", on_click=start)
 
-    _start_poll(task_container, status, genre_input, genres_input)
+    _start_poll(task_container, status, path_input, genre_input, genres_input, root)
