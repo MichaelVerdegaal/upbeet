@@ -25,3 +25,11 @@ This guide assumes Upbeet is already running and the source music folder is moun
 ## What happens next
 
 beets copies files from `_inbox` into `library/` according to its path template and writes tags. Upbeet does not trigger Navidrome, Symfonium, or any downstream tool.
+
+## Troubleshooting
+
+The import writes its progress to the container's logs (`docker logs upbeet` or `docker compose logs -f upbeet`). Each session logs when it starts, when it is waiting for a choice, and when it finishes.
+
+If the status sits on "Import running..." and no track prompt appears, the run is almost always stuck in the Autotag lookup: with **Autotag** on, beets queries MusicBrainz/AcoustID for every track before the first prompt can show, and that lookup hangs when the container cannot reach the network. The logs stop after `Import session run() started`.
+
+Set `UPBEET_LOG_LEVEL=DEBUG` (see [Configuration](../README.md#configuration)) and restart the container to also see beets' per-track `Looking up:` lines, which pin down the track it is stuck on. To rule out the network entirely, uncheck **Autotag** and import as-is.

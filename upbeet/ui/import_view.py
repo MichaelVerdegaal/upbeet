@@ -10,6 +10,7 @@ from typing import Any
 
 from beets import importer
 from beets.autotag import Distance, TrackMatch
+from loguru import logger
 from nicegui import ui
 
 from ..bootstrap import library
@@ -218,6 +219,7 @@ def import_view() -> None:
     def start() -> None:
         path = Path(path_input.value)
         if not path.exists():
+            logger.warning("Import requested for missing path: {}", path)
             ui.notify(f"Path does not exist: {path}", type="negative")
             return
         try:
@@ -230,6 +232,7 @@ def import_view() -> None:
             )
             status.set_text("Import running...")
         except Exception as exc:  # noqa: BLE001
+            logger.exception("Failed to start import")
             ui.notify(f"Failed to start import: {exc}", type="negative")
 
     ui.button("Start import", on_click=start)

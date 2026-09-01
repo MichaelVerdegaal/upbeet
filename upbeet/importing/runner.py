@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from beets.library import Library
+from loguru import logger
 
 from .overrides import import_config
 from .session import ABORT, UpbeetImportSession
@@ -29,10 +30,14 @@ def _run_session(
     overrides while this one is unwinding.
     """
     global _current
+    logger.info(
+        "Import thread started (autotag={}, set_fields={})", autotag, set_fields
+    )
     try:
         with import_config(singletons=True, autotag=autotag, set_fields=set_fields):
             session.run()
     finally:
+        logger.info("Import thread finished")
         with _current_lock:
             _current = None
 
@@ -61,6 +66,14 @@ def start_import(
     with _current_lock:
         if _current is not None:
             raise RuntimeError("An import session is already running.")
+
+        logger.info(
+            "Starting import: paths={}, autotag={}, genre={!r}, genres={!r}",
+            [str(p) for p in paths],
+            autotag,
+            genre,
+            genres,
+        )
 
         to_ui: queue.Queue[Any] = queue.Queue()
         from_ui: queue.Queue[Any] = queue.Queue()
@@ -102,4 +115,5 @@ def abort_current_session() -> None:
     """
     session = current_session()
     if session is not None:
+        logger.info("Aborting the running import session")
         session.from_ui.put(ABORT)
