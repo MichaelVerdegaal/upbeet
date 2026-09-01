@@ -11,6 +11,7 @@ dependencies = [
     # backend (pygobject, which needs system GObject headers to build), while
     # the ffmpeg and mp3gain backends the image ships need no Python package.
     "beets[chroma,lastgenre,web,fetchart,embedart,lyrics,scrub]>=2.13.1",
+    "loguru>=0.7.3",
     "nicegui>=3.16.0",
 ]
 

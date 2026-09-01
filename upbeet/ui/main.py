@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from loguru import logger
 from nicegui import app, ui
 
 # Absolute imports, unlike the rest of the package: with reload enabled
@@ -10,12 +11,15 @@ from nicegui import app, ui
 # Keeping them absolute means turning reload back on cannot break the app.
 from upbeet.bootstrap import bootstrap
 from upbeet.importing.runner import abort_current_session
+from upbeet.logging_setup import setup_logging
 from upbeet.ui.import_view import import_view
 from upbeet.ui.library_view import library_view
 
 
 def main() -> None:
     """Open the beets library and build the top-level UI."""
+    setup_logging()
+    logger.info("Starting Upbeet")
     bootstrap()
 
     # on_delete fires once the browser has failed to reconnect within

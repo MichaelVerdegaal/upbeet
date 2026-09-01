@@ -182,6 +182,14 @@ in the image. The GStreamer backend is not.
 
 Upbeet has no configuration of its own, and stores nothing outside the mount.
 
+### Logs
+
+Upbeet logs to stderr, so `docker logs upbeet` (or `docker compose logs -f
+upbeet`) shows startup, the import lifecycle, and beets' own messages. The level
+comes from `UPBEET_LOG_LEVEL`, `INFO` by default. Set it to `DEBUG` to see beets'
+per-track `Looking up:` lines, which is where an Autotag import stalls when it
+cannot reach MusicBrainz/AcoustID.
+
 ## Run from source
 
 ```bash
