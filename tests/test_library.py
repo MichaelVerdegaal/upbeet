@@ -14,7 +14,7 @@ from upbeet.suggestions import (
     artists_suggestions,
     invalidate_suggestions,
 )
-from upbeet.ui.library_view import _run_query, _save_item, _set_genres_on_query
+from upbeet.ui.library_view import _run_query, _save_item, _set_genres_on_ids
 
 from .helpers import bootstrap_temp_library, make_silent_mp3, needs_ffmpeg
 
@@ -67,7 +67,7 @@ def test_query_and_edit_existing_item(tmp_path: Path) -> None:
     assert Path(os.fsdecode(lib.get_item(item.id).path)) == moved
 
 
-def test_set_genres_on_query(tmp_path: Path) -> None:
+def test_set_genres_on_ids(tmp_path: Path) -> None:
     lib, _ = _bootstrap_temp(tmp_path)
     for title in ("Track One", "Track Two"):
         Item(
@@ -79,13 +79,30 @@ def test_set_genres_on_query(tmp_path: Path) -> None:
             genres="Rock",
         ).add()
 
-    count, write_failures = _set_genres_on_query("", "Hip-Hop; Spanish Hip-Hop")
+    ids = [int(item.id) for item in lib.items("")]
+    count, write_failures = _set_genres_on_ids(ids, "Hip-Hop; Spanish Hip-Hop")
     assert count == 2
     # These fixtures have no backing files, so every tag write fails.
     assert write_failures == 2
 
     rows = _run_query("")
     assert {row["genres"] for row in rows} == {"Hip-Hop; Spanish Hip-Hop"}
+
+
+def test_set_genres_targets_only_given_ids(tmp_path: Path) -> None:
+    # The bug being fixed: "Set genres" hit the whole library instead of the
+    # rows in view. Passing explicit ids must leave every other item untouched.
+    lib, _ = _bootstrap_temp(tmp_path)
+    kept = Item(db=lib, title="Keep", artist="A", album="X", genres="Rock")
+    kept.add()
+    changed = Item(db=lib, title="Change", artist="B", album="Y", genres="Rock")
+    changed.add()
+
+    count, _ = _set_genres_on_ids([int(changed.id)], "Jazz")
+    assert count == 1
+
+    by_title = {row["title"]: row["genres"] for row in _run_query("")}
+    assert by_title == {"Keep": "Rock", "Change": "Jazz"}
 
 
 def test_albumartist_edit_and_suggestions(tmp_path: Path) -> None:
