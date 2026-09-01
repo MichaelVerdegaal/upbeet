@@ -9,6 +9,8 @@ from ..bootstrap import library
 from ..suggestions import (
     album_suggestions,
     albumartist_suggestions,
+    albumartists_suggestions,
+    artists_suggestions,
     genres_suggestions,
     invalidate_suggestions,
 )
@@ -17,10 +19,17 @@ _COLUMNS = [
     {"name": "id", "label": "ID", "field": "id", "sortable": True},
     {"name": "title", "label": "Title", "field": "title", "sortable": True},
     {"name": "artist", "label": "Artist", "field": "artist", "sortable": True},
+    {"name": "artists", "label": "Artists", "field": "artists", "sortable": True},
     {
         "name": "albumartist",
         "label": "Album artist",
         "field": "albumartist",
+        "sortable": True,
+    },
+    {
+        "name": "albumartists",
+        "label": "Album artists",
+        "field": "albumartists",
         "sortable": True,
     },
     {"name": "album", "label": "Album", "field": "album", "sortable": True},
@@ -28,47 +37,91 @@ _COLUMNS = [
     {"name": "genres", "label": "Genres", "field": "genres", "sortable": True},
 ]
 
-_EDITABLE_FIELDS = ("title", "artist", "albumartist", "album", "year", "genres")
+_EDITABLE_FIELDS = (
+    "title",
+    "artist",
+    "artists",
+    "albumartist",
+    "albumartists",
+    "album",
+    "year",
+    "genres",
+)
+
+# Built-in multi-valued (DelimitedString) fields. beets owns their delimiter,
+# so Upbeet formats and splits through the field itself rather than hardcoding a
+# separator. Singular ``artist``/``albumartist`` are the display names beets
+# writes verbatim; these plural fields are what a player reads to list each
+# artist separately.
+_MULTI_FIELDS = ("artists", "albumartists", "genres")
 
 # Editable fields backed by a live autocomplete drawn from the library. The
 # value is the function that returns that field's current distinct values.
 _AUTOCOMPLETE = {
+    "artists": artists_suggestions,
+    "albumartists": albumartists_suggestions,
     "albumartist": albumartist_suggestions,
     "album": album_suggestions,
     "genres": genres_suggestions,
 }
 
 # Labels for fields whose capitalized name reads badly.
-_FIELD_LABELS = {"albumartist": "Album artist"}
+_FIELD_LABELS = {
+    "albumartist": "Album artist",
+    "albumartists": "Album artists",
+}
+
+# Example text shown greyed-out in each empty input.
+_PLACEHOLDERS = {
+    "artist": "Alice feat. Bob",
+    "artists": "Alice; Bob",
+    "albumartist": "Alice",
+    "albumartists": "Alice; Bob",
+    "album": "Brighter Days",
+    "year": "2024",
+    "genres": "Rock; Jazz",
+}
+
+# Hover tooltips explaining the fields whose formatting is easy to forget.
+_HINTS = {
+    "artist": "Display name, shown verbatim. A single value.",
+    "artists": (
+        "Individual artists, separated by '; '. This is what players read to "
+        "list each artist separately."
+    ),
+    "albumartist": "The album's main artist, shown verbatim. A single value.",
+    "albumartists": "Individual album artists, separated by '; '.",
+    "genres": "One or more genres, separated by '; '.",
+}
 
 
-def _format_genres(value: list[str]) -> str:
-    """Join multi-valued genres the way beets formats them for display.
+def _format_multi(field: str, value: list[str]) -> str:
+    """Join a multi-valued field the way beets formats it for display.
 
-    The model always hands back a list for ``genres`` (empty when unset), and
+    The model always hands back a list for these fields (empty when unset), and
     the delimiter belongs to the field, not to Upbeet.
     """
-    return Item._fields["genres"].format(value)
+    return Item._fields[field].format(value)
 
 
-def _split_genres(text: str) -> list[str]:
-    """Split a displayed genres string back into its individual values.
+def _split_multi(field: str, text: str) -> list[str]:
+    """Split a displayed multi-valued string back into its individual values.
 
-    The inverse of ``_format_genres``, so a genre picked from
-    ``genres_suggestions`` can be matched against a row's formatted value.
+    The inverse of ``_format_multi``, so a value picked from a suggestion list
+    can be matched against a row's formatted value.
     """
-    return Item._fields["genres"].parse(text)
+    return Item._fields[field].parse(text)
 
 
 def _field_text(item: Item, field: str) -> str:
     """Render a field the way the editor input shows it.
 
-    ``genres`` is multi-valued, so the model hands back a list. Formatting it
-    here keeps the input, the table, and the change comparison in agreement.
+    Multi-valued fields hand back a list, so formatting them here keeps the
+    input, the table, and the change comparison in agreement.
     """
     value = item.get(field)
-    if field == "genres":
-        return _format_genres(value)
+    if field in _MULTI_FIELDS:
+        return _format_multi(field, value)
     return str(value) if value else ""
 
 
@@ -77,10 +130,12 @@ def _item_to_row(item: Item) -> dict[str, object]:
         "id": item.get("id"),
         "title": item.get("title") or "",
         "artist": item.get("artist") or "",
+        "artists": _format_multi("artists", item.get("artists")),
         "albumartist": item.get("albumartist") or "",
+        "albumartists": _format_multi("albumartists", item.get("albumartists")),
         "album": item.get("album") or "",
         "year": item.get("year") or "",
-        "genres": _format_genres(item.get("genres")),
+        "genres": _format_multi("genres", item.get("genres")),
     }
 
 
@@ -121,14 +176,18 @@ def _open_editor(row: dict[str, object]) -> None:
 
     with ui.dialog() as dialog, ui.card().classes("w-[40rem] max-w-full"):
         ui.label(f"Edit item {item_id}").classes("text-h6")
-        inputs = {
-            field: ui.input(
+        inputs: dict[str, ui.input] = {}
+        for field in _EDITABLE_FIELDS:
+            inputs[field] = ui.input(
                 label=_FIELD_LABELS.get(field, field.capitalize()),
                 value=_field_text(item, field),
-                autocomplete=_AUTOCOMPLETE[field]() if field in _AUTOCOMPLETE else None,
+                placeholder=_PLACEHOLDERS.get(field),
+                autocomplete=(
+                    _AUTOCOMPLETE[field]() if field in _AUTOCOMPLETE else None
+                ),
             ).classes("w-full")
-            for field in _EDITABLE_FIELDS
-        }
+            if field in _HINTS:
+                inputs[field].tooltip(_HINTS[field])
 
         def save() -> None:
             changes = {
@@ -216,7 +275,9 @@ def library_view() -> None:
         rows = _run_query(query_input.value)
         genre = genre_filter.value
         if genre:
-            rows = [row for row in rows if genre in _split_genres(row["genres"])]
+            rows = [
+                row for row in rows if genre in _split_multi("genres", row["genres"])
+            ]
         table.rows = rows
         table.update()
 
