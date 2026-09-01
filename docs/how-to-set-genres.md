@@ -15,6 +15,20 @@ Use this to change the `genres` field on items that are already in beets, like r
 6. Review the count in the confirmation dialog. Upbeet shows how many items will change before writing anything.
 7. Click **Apply** to write the tags and update the database.
 
+## Find the tracks that have no genre yet
+
+The **Genres** filter only matches genres that already exist, so it can't
+surface the tracks that are still untagged. To work through those:
+
+1. Tick **Only songs without a genre**. The table narrows to items whose
+   `genres` field is empty.
+2. Choose the genres to apply in the **Genres** select.
+3. Click **Set genres**, review the count, and **Apply**. The tagged tracks
+   drop out of the view, so the list is always what's still untagged.
+
+The toggle overrides the Genres filter's normal matching, but the Genres select
+still names the values that **Set genres** writes.
+
 ## How beets stores genres
 
 `genres` is a multi-valued field. beets splits the string you type on semicolons, so `Hip-Hop; Spanish Hip-Hop` becomes two values. Upbeet displays them joined with `; ` in the table.

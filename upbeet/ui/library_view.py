@@ -145,6 +145,29 @@ def _run_query(query: str) -> list[dict[str, object]]:
     return [_item_to_row(item) for item in library().items(query)]
 
 
+def _filter_rows(
+    rows: list[dict[str, object]],
+    genres: list[str] | None,
+    no_genre: bool,
+) -> list[dict[str, object]]:
+    """Narrow the displayed rows by genre.
+
+    When ``no_genre`` is set, keep only rows with no genre at all (so the
+    untagged songs can be picked out and given one). That mode wins over
+    ``genres``: a row can't both lack a genre and match one that's been chosen.
+    Otherwise, with ``genres`` chosen, keep rows sharing any of them; an empty
+    ``genres`` keeps everything.
+    """
+    if no_genre:
+        return [row for row in rows if not _split_multi("genres", row["genres"])]
+    selected = set(genres or [])
+    if selected:
+        return [
+            row for row in rows if selected & set(_split_multi("genres", row["genres"]))
+        ]
+    return rows
+
+
 def _save_item(item_id: int, changes: dict[str, str]) -> None:
     """Apply changes to one item, then write, move, and store it.
 
@@ -373,14 +396,11 @@ def library_view() -> None:
         table.update()
 
     def refresh(reset: bool = True) -> None:
-        rows = _run_query(query_input.value)
-        selected = set(genre_select.value or [])
-        if selected:
-            rows = [
-                row
-                for row in rows
-                if selected & set(_split_multi("genres", row["genres"]))
-            ]
+        rows = _filter_rows(
+            _run_query(query_input.value),
+            genre_select.value,
+            no_genre_toggle.value,
+        )
         table.rows = rows
         if reset:
             nav["index"] = 0
@@ -467,6 +487,16 @@ def library_view() -> None:
             on_click=lambda: _confirm_set_genres(
                 table.rows, genre_select, lambda: refresh(reset=False)
             ),
+        )
+        # Isolate the untagged songs. This overrides the genre filter's
+        # positive match; the Genres select still names what "Set genres"
+        # writes, so the workflow is: toggle on, pick genres, Set genres.
+        no_genre_toggle = ui.checkbox(
+            "Only songs without a genre", on_change=lambda: refresh()
+        )
+        no_genre_toggle.tooltip(
+            "Show only songs that have no genre yet. The Genres select above "
+            "still names the genres that Set genres writes."
         )
 
     table = ui.table(
