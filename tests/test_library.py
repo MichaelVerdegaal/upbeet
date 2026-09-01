@@ -10,6 +10,8 @@ from beets.library import Item, Library
 from upbeet.suggestions import (
     album_suggestions,
     albumartist_suggestions,
+    albumartists_suggestions,
+    artists_suggestions,
     invalidate_suggestions,
 )
 from upbeet.ui.library_view import _run_query, _save_item, _set_genres_on_query
@@ -107,6 +109,51 @@ def test_albumartist_edit_and_suggestions(tmp_path: Path) -> None:
     invalidate_suggestions()
     assert album_suggestions() == ["Let It Roll 2024"]
     assert albumartist_suggestions() == ["Let It Roll"]
+
+
+@needs_ffmpeg
+def test_multi_valued_artists_written_to_file(tmp_path: Path) -> None:
+    import mediafile
+
+    lib, library_dir = _bootstrap_temp(tmp_path)
+
+    # A real file is required: the point of the multi-valued fields is the tag
+    # actually written to disk, which a fixture without a backing file can't
+    # exercise.
+    source = library_dir / "Alice" / "Sunshine.mp3"
+    make_silent_mp3(source)
+    item = Item.from_path(str(source))
+    item.artist = "Alice"
+    item.title = "Sunshine"
+    item.album = "Brighter Days"
+    lib.add(item)
+
+    # Editing the plural fields with beets' "; " delimiter, exactly as the
+    # editor hands them over: a single joined string per field.
+    _save_item(
+        int(item.id),
+        {
+            "artist": "Alice feat. Bob",
+            "artists": "Alice; Bob",
+            "albumartists": "Alice; Bob",
+        },
+    )
+
+    rows = _run_query("")
+    assert rows[0]["artist"] == "Alice feat. Bob"
+    assert rows[0]["artists"] == "Alice; Bob"
+    assert rows[0]["albumartists"] == "Alice; Bob"
+
+    # The singular tag stays a single string; the plural tags are written as
+    # true multi-valued tags, which is what a player reads to split artists.
+    written = mediafile.MediaFile(os.fsdecode(lib.get_item(item.id).path))
+    assert written.artist == "Alice feat. Bob"
+    assert written.artists == ["Alice", "Bob"]
+    assert written.albumartists == ["Alice", "Bob"]
+
+    invalidate_suggestions()
+    assert artists_suggestions() == ["Alice", "Bob"]
+    assert albumartists_suggestions() == ["Alice", "Bob"]
 
 
 if __name__ == "__main__":
