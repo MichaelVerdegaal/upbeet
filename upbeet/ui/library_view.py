@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from beets.library import Item
 from nicegui import ui
 
@@ -167,12 +169,19 @@ def _save_item(item_id: int, changes: dict[str, str]) -> None:
         item.try_sync(write=False, move=True)
 
 
-def _open_editor(row: dict[str, object]) -> None:
+def _open_editor(
+    row: dict[str, object],
+    on_close: Callable[[], None] | None = None,
+    set_editor_open: Callable[[bool], None] | None = None,
+) -> None:
     item_id = int(row["id"])
     item = library().get_item(item_id)
     if item is None:
         ui.notify(f"Item {item_id} not found", type="negative")
         return
+
+    if set_editor_open is not None:
+        set_editor_open(True)
 
     with ui.dialog() as dialog, ui.card().classes("w-[40rem] max-w-full"):
         ui.label(f"Edit item {item_id}").classes("text-h6")
@@ -205,46 +214,74 @@ def _open_editor(row: dict[str, object]) -> None:
                     ui.notify(f"Save failed: {exc}", type="negative")
             dialog.close()
 
+        # Ctrl+Enter (Cmd+Enter on macOS) saves from any field, so a power user
+        # can edit and commit without reaching for the Save button.
+        for input_ in inputs.values():
+            input_.on("keydown.ctrl.enter", save)
+            input_.on("keydown.meta.enter", save)
+
         with ui.row().classes("justify-end"):
             ui.button("Cancel", on_click=dialog.close)
             ui.button("Save", on_click=save)
 
+    def _closed() -> None:
+        # Runs for every close (Save, Cancel, Esc, backdrop), so the editor-open
+        # flag and the table always end up back in sync.
+        if set_editor_open is not None:
+            set_editor_open(False)
+        if on_close is not None:
+            on_close()
+
+    dialog.on("hide", _closed)
     dialog.open()
 
 
-def _set_genres_on_query(query: str, genres: str) -> tuple[int, int]:
-    """Set ``genres`` on every item matching the query, in one transaction.
+def _set_genres_on_ids(ids: list[int], genres: str) -> tuple[int, int]:
+    """Set ``genres`` on exactly the given items, in one transaction.
+
+    Takes explicit ids rather than a query so it acts on the rows currently in
+    view (query plus genre filter), not on the whole library.
 
     Returns:
         The number of items updated, and how many of those had their tags
         written to the file unsuccessfully.
     """
     lib = library()
-    items = list(lib.items(query))
+    count = 0
     write_failures = 0
     with lib.transaction():
-        for item in items:
+        for item_id in ids:
+            item = lib.get_item(item_id)
+            if item is None:
+                continue
+            count += 1
             item["genres"] = genres
             if not item.try_write():
                 write_failures += 1
             item.store()
-    return len(items), write_failures
+    return count, write_failures
 
 
 def _confirm_set_genres(
-    query_input: ui.input, genres_input: ui.input, genre_filter: ui.select
+    rows: list[dict[str, object]],
+    genres_input: ui.input,
+    genre_filter: ui.select,
+    on_done: Callable[[], None],
 ) -> None:
-    query = query_input.value
     genres = genres_input.value
-    matched = len(library().items(query))
+    ids = [int(row["id"]) for row in rows]
+    matched = len(ids)
 
     with ui.dialog() as dialog, ui.card().classes("w-96"):
         ui.label("Set genres").classes("text-h6")
-        ui.label(f'This will set genres to "{genres}" on {matched} item(s).')
+        ui.label(
+            f'This will set genres to "{genres}" on the {matched} item(s) '
+            "currently shown."
+        )
 
         def apply() -> None:
             try:
-                count, write_failures = _set_genres_on_query(query, genres)
+                count, write_failures = _set_genres_on_ids(ids, genres)
                 invalidate_suggestions()
                 genres_input.set_autocomplete(genres_suggestions())
                 genre_filter.set_options(genres_suggestions())
@@ -256,6 +293,7 @@ def _confirm_set_genres(
                     )
                 else:
                     ui.notify(f"Updated {count} item(s)", type="positive")
+                on_done()
             except Exception as exc:  # noqa: BLE001
                 ui.notify(f"Update failed: {exc}", type="negative")
             dialog.close()
@@ -271,7 +309,40 @@ def library_view() -> None:
     """Render the library query/edit interface."""
     ui.label("Library").classes("text-h4")
 
-    def refresh() -> None:
+    # Single selection drives the keyboard cursor's row highlight, but its
+    # checkbox column is noise here, so collapse it and keep only the highlight.
+    ui.add_css(
+        """
+        .upbeet-table .q-checkbox { display: none; }
+        .upbeet-table th.q-table--col-auto-width,
+        .upbeet-table td.q-table--col-auto-width { padding: 0; width: 0; }
+        .upbeet-table tbody tr.selected td {
+            background-color: rgba(125, 125, 125, 0.25) !important;
+        }
+        """
+    )
+
+    # A keyboard cursor over the displayed rows: which row is "current", and
+    # whether the editor is open (so global keys stand down while editing).
+    nav = {"index": 0, "editor_open": False}
+
+    def _highlight() -> None:
+        """Select the current row and page to keep it on screen."""
+        rows = table.rows
+        if not rows:
+            table.selected = []
+            table.update()
+            return
+        nav["index"] = max(0, min(nav["index"], len(rows) - 1))
+        table.selected = [rows[nav["index"]]]
+        per_page = table.pagination.get("rowsPerPage") or len(rows)
+        if per_page:
+            page = nav["index"] // per_page + 1
+            if table.pagination.get("page") != page:
+                table.pagination = {**table.pagination, "page": page}
+        table.update()
+
+    def refresh(reset: bool = True) -> None:
         rows = _run_query(query_input.value)
         genre = genre_filter.value
         if genre:
@@ -279,20 +350,50 @@ def library_view() -> None:
                 row for row in rows if genre in _split_multi("genres", row["genres"])
             ]
         table.rows = rows
-        table.update()
+        if reset:
+            nav["index"] = 0
+        _highlight()
+
+    def open_row(row: dict[str, object]) -> None:
+        rows = table.rows
+        index = next((i for i, r in enumerate(rows) if r["id"] == row["id"]), None)
+        if index is not None:
+            nav["index"] = index
+            _highlight()
+        _open_editor(
+            row,
+            on_close=lambda: refresh(reset=False),
+            set_editor_open=lambda value: nav.__setitem__("editor_open", value),
+        )
+
+    def handle_key(event) -> None:
+        # Arrow keys move the cursor; Enter edits the current row. The keyboard
+        # ignores form fields, so these never fight typing in an input.
+        if nav["editor_open"] or not table.rows or not event.action.keydown:
+            return
+        if event.key.arrow_down:
+            nav["index"] += 1
+            _highlight()
+        elif event.key.arrow_up:
+            nav["index"] -= 1
+            _highlight()
+        elif event.key.enter:
+            open_row(table.rows[nav["index"]])
+
+    ui.keyboard(on_key=handle_key)
 
     # Controls sit above the table so they stay reachable without scrolling
     # past a long result set.
     query_input = ui.input(label="Query").classes("w-full")
 
     with ui.row().classes("q-gutter-sm items-center"):
-        ui.button("Query", on_click=refresh)
+        ui.button("Query", on_click=lambda: refresh())
         genre_filter = ui.select(
             options=genres_suggestions(),
             label="Genre",
             clearable=True,
             with_input=True,
-            on_change=refresh,
+            on_change=lambda: refresh(),
         ).classes("w-64")
         genres_input = ui.input(
             label="genres", autocomplete=genres_suggestions()
@@ -300,7 +401,7 @@ def library_view() -> None:
         ui.button(
             "Set genres",
             on_click=lambda: _confirm_set_genres(
-                query_input, genres_input, genre_filter
+                table.rows, genres_input, genre_filter, lambda: refresh(reset=False)
             ),
         )
 
@@ -308,9 +409,11 @@ def library_view() -> None:
         columns=_COLUMNS,
         rows=[],
         row_key="id",
+        selection="single",
+        column_defaults={"align": "left"},
         pagination={"rowsPerPage": 50},
-    )
-    table.on("rowClick", lambda event: _open_editor(event.args[1]))
+    ).classes("upbeet-table w-full")
+    table.on("rowClick", lambda event: open_row(event.args[1]))
     # Quasar keeps its pager at the bottom; mirror the page controls into the
     # top slot so navigation is reachable without scrolling to the last row.
     # The slot scope carries the same pager state and functions as the footer.

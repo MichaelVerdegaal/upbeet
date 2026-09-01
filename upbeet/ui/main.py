@@ -23,15 +23,18 @@ def main() -> None:
     # import the way on_disconnect would.
     app.on_delete(abort_current_session)
 
-    with ui.tabs().classes("w-full") as tabs:
-        library_tab = ui.tab("Library")
-        import_tab = ui.tab("Import")
+    # Cap the width and center it: full-bleed controls are a long mouse
+    # journey on a wide monitor.
+    with ui.column().classes("mx-auto w-full max-w-screen-xl"):
+        with ui.tabs().classes("w-full") as tabs:
+            library_tab = ui.tab("Library")
+            import_tab = ui.tab("Import")
 
-    with ui.tab_panels(tabs, value=library_tab).classes("w-full"):
-        with ui.tab_panel(library_tab):
-            library_view()
-        with ui.tab_panel(import_tab):
-            import_view()
+        with ui.tab_panels(tabs, value=library_tab).classes("w-full"):
+            with ui.tab_panel(library_tab):
+                library_view()
+            with ui.tab_panel(import_tab):
+                import_view()
 
 
 if __name__ in {"__main__", "__mp_main__"}:
