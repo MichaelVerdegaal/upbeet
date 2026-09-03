@@ -1,4 +1,4 @@
-"""Tests for the library browse/edit view."""
+"""Tests for reading and writing library items."""
 
 from __future__ import annotations
 
@@ -7,19 +7,8 @@ from pathlib import Path
 
 from beets.library import Item, Library
 
-from upbeet.suggestions import (
-    album_suggestions,
-    albumartist_suggestions,
-    albumartists_suggestions,
-    artists_suggestions,
-    invalidate_suggestions,
-)
-from upbeet.ui.library_view import (
-    _filter_rows,
-    _run_query,
-    _save_item,
-    _set_genres_on_ids,
-)
+from upbeet.items import filter_rows, query_rows, save_item, set_genres
+from upbeet.suggestions import invalidate_suggestions, suggestions
 
 from .helpers import bootstrap_temp_library, make_silent_mp3, needs_ffmpeg
 
@@ -48,11 +37,11 @@ def test_filter_rows_no_genre_keeps_only_untagged() -> None:
         {"id": 3, "genres": "Jazz; Rock"},
     ]
 
-    kept = _filter_rows(rows, genres=None, no_genre=True)
+    kept = filter_rows(rows, genres=None, no_genre=True)
     assert [row["id"] for row in kept] == [2]
 
     # The no-genre mode wins over a chosen genre: an untagged row can't match.
-    kept = _filter_rows(rows, genres=["Rock"], no_genre=True)
+    kept = filter_rows(rows, genres=["Rock"], no_genre=True)
     assert [row["id"] for row in kept] == [2]
 
 
@@ -64,10 +53,10 @@ def test_filter_rows_positive_genre_match() -> None:
     ]
 
     # No filter at all keeps everything.
-    assert _filter_rows(rows, genres=None, no_genre=False) == rows
-    assert _filter_rows(rows, genres=[], no_genre=False) == rows
+    assert filter_rows(rows, genres=None, no_genre=False) == rows
+    assert filter_rows(rows, genres=[], no_genre=False) == rows
 
-    kept = _filter_rows(rows, genres=["Rock"], no_genre=False)
+    kept = filter_rows(rows, genres=["Rock"], no_genre=False)
     assert [row["id"] for row in kept] == [1, 3]
 
 
@@ -75,7 +64,7 @@ def test_filter_rows_positive_genre_match() -> None:
 def test_query_and_edit_existing_item(tmp_path: Path) -> None:
     lib, library_dir = _bootstrap_temp(tmp_path)
 
-    # _save_item writes tags and moves the file, so the item needs a real
+    # save_item writes tags and moves the file, so the item needs a real
     # file inside the library directory.
     source = library_dir / "Artist" / "Old Title.mp3"
     make_silent_mp3(source)
@@ -87,12 +76,12 @@ def test_query_and_edit_existing_item(tmp_path: Path) -> None:
     item.genres = "Rock"
     lib.add(item)
 
-    rows = _run_query("")
+    rows = query_rows("")
     assert len(rows) == 1
     assert rows[0]["title"] == "Old Title"
 
-    _save_item(int(item.id), {"title": "New Title"})
-    rows = _run_query("")
+    save_item(int(item.id), {"title": "New Title"})
+    rows = query_rows("")
     assert rows[0]["title"] == "New Title"
 
     # The path template uses $title, so beets relocates the file.
@@ -102,7 +91,7 @@ def test_query_and_edit_existing_item(tmp_path: Path) -> None:
     assert Path(os.fsdecode(lib.get_item(item.id).path)) == moved
 
 
-def test_set_genres_on_ids(tmp_path: Path) -> None:
+def testset_genres(tmp_path: Path) -> None:
     lib, _ = _bootstrap_temp(tmp_path)
     for title in ("Track One", "Track Two"):
         Item(
@@ -115,12 +104,12 @@ def test_set_genres_on_ids(tmp_path: Path) -> None:
         ).add()
 
     ids = [int(item.id) for item in lib.items("")]
-    count, write_failures = _set_genres_on_ids(ids, "Hip-Hop; Spanish Hip-Hop")
+    count, write_failures = set_genres(ids, "Hip-Hop; Spanish Hip-Hop")
     assert count == 2
     # These fixtures have no backing files, so every tag write fails.
     assert write_failures == 2
 
-    rows = _run_query("")
+    rows = query_rows("")
     assert {row["genres"] for row in rows} == {"Hip-Hop; Spanish Hip-Hop"}
 
 
@@ -133,10 +122,10 @@ def test_set_genres_targets_only_given_ids(tmp_path: Path) -> None:
     changed = Item(db=lib, title="Change", artist="B", album="Y", genres="Rock")
     changed.add()
 
-    count, _ = _set_genres_on_ids([int(changed.id)], "Jazz")
+    count, _ = set_genres([int(changed.id)], "Jazz")
     assert count == 1
 
-    by_title = {row["title"]: row["genres"] for row in _run_query("")}
+    by_title = {row["title"]: row["genres"] for row in query_rows("")}
     assert by_title == {"Keep": "Rock", "Change": "Jazz"}
 
 
@@ -153,14 +142,14 @@ def test_albumartist_edit_and_suggestions(tmp_path: Path) -> None:
         year=2024,
     ).add()
 
-    rows = _run_query("")
+    rows = query_rows("")
     assert rows[0]["albumartist"] == "Let It Roll"
 
     # Suggestions read straight from the library, so the values just added
     # show up once the cache is rebuilt.
     invalidate_suggestions()
-    assert album_suggestions() == ["Let It Roll 2024"]
-    assert albumartist_suggestions() == ["Let It Roll"]
+    assert suggestions("album") == ["Let It Roll 2024"]
+    assert suggestions("albumartist") == ["Let It Roll"]
 
 
 @needs_ffmpeg
@@ -182,7 +171,7 @@ def test_multi_valued_artists_written_to_file(tmp_path: Path) -> None:
 
     # Editing the plural fields with beets' "; " delimiter, exactly as the
     # editor hands them over: a single joined string per field.
-    _save_item(
+    save_item(
         int(item.id),
         {
             "artist": "Alice feat. Bob",
@@ -191,7 +180,7 @@ def test_multi_valued_artists_written_to_file(tmp_path: Path) -> None:
         },
     )
 
-    rows = _run_query("")
+    rows = query_rows("")
     assert rows[0]["artist"] == "Alice feat. Bob"
     assert rows[0]["artists"] == "Alice; Bob"
     assert rows[0]["albumartists"] == "Alice; Bob"
@@ -204,11 +193,5 @@ def test_multi_valued_artists_written_to_file(tmp_path: Path) -> None:
     assert written.albumartists == ["Alice", "Bob"]
 
     invalidate_suggestions()
-    assert artists_suggestions() == ["Alice", "Bob"]
-    assert albumartists_suggestions() == ["Alice", "Bob"]
-
-
-if __name__ == "__main__":
-    import pytest
-
-    pytest.main([__file__, "-v"])
+    assert suggestions("artists") == ["Alice", "Bob"]
+    assert suggestions("albumartists") == ["Alice", "Bob"]

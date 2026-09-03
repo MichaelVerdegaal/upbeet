@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import queue
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -17,11 +18,7 @@ from ..bootstrap import library
 from ..folders import folder_suggestions, source_root
 from ..importing.runner import current_session, start_import
 from ..importing.session import ABORT, UpbeetImportSession
-from ..suggestions import (
-    genre_suggestions,
-    genres_suggestions,
-    invalidate_suggestions,
-)
+from ..suggestions import invalidate_suggestions, suggestions
 
 _POLL_INTERVAL = 0.1
 
@@ -33,6 +30,33 @@ _DUPLICATE_ACTIONS = tuple(
     for action in importer.DuplicateAction
     if action is not importer.DuplicateAction.ASK
 )
+
+
+@dataclass(frozen=True)
+class _Controls:
+    """The import form's inputs, which travel together.
+
+    ``root`` is the folder the source input is anchored at, kept alongside the
+    widgets because the folder suggestions are rebuilt from it.
+    """
+
+    root: Path | None
+    path: ui.input
+    genre: ui.input
+    genres: ui.input
+    autotag: ui.checkbox
+
+    def refresh_suggestions(self) -> None:
+        """Refresh every input's suggestions once an import has added items.
+
+        The genre caches are library-derived and now hold the new values; the
+        imported folders have moved out of the inbox, so the source suggestions
+        are rebuilt from disk too.
+        """
+        invalidate_suggestions()
+        self.genre.set_autocomplete(suggestions("genre"))
+        self.genres.set_autocomplete(suggestions("genres"))
+        self.path.set_autocomplete(folder_suggestions(self.root))
 
 
 def _format_distance(distance: Distance) -> str:
@@ -106,31 +130,10 @@ def _render_duplicate(
                 ui.button(action.text, on_click=lambda a=action: choose(a))
 
 
-def _refresh_suggestions(
-    path_input: ui.input,
-    genre_input: ui.input,
-    genres_input: ui.input,
-    root: Path | None,
-) -> None:
-    """Refresh every input's suggestions once an import has added items.
-
-    The genre caches are library-derived and now hold the new values; the
-    imported folders have moved out of the inbox, so the source suggestions are
-    rebuilt from disk too.
-    """
-    invalidate_suggestions()
-    genre_input.set_autocomplete(genre_suggestions())
-    genres_input.set_autocomplete(genres_suggestions())
-    path_input.set_autocomplete(folder_suggestions(root))
-
-
 def _start_poll(
-    container: ui.element,
+    controls: _Controls,
     status: ui.label,
-    path_input: ui.input,
-    genre_input: ui.input,
-    genres_input: ui.input,
-    root: Path | None,
+    container: ui.element,
 ) -> None:
     # The runner drops its reference to the session as soon as run() returns,
     # so hold onto it here until the completion sentinel has been drained.
@@ -162,7 +165,7 @@ def _start_poll(
                 container.clear()
             case None:
                 tracked = None
-                _refresh_suggestions(path_input, genre_input, genres_input, root)
+                controls.refresh_suggestions()
                 if not failed:
                     status.set_text("Import finished.")
                 container.clear()
@@ -174,18 +177,12 @@ def _start_poll(
     ui.timer(interval=_POLL_INTERVAL, callback=poll)
 
 
-def import_view() -> None:
-    """Render the import interface."""
-    ui.label("Import").classes("text-h4")
-    ui.label(
-        "Add music from a folder to your library. Only the source folder is required."
-    ).classes("text-caption")
-
+def _render_controls() -> _Controls:
+    """Build the import form."""
     root = source_root()
-    path_placeholder = f"{root / 'my-folder'}" if root else "/music/_inbox/my-folder"
     path_input = ui.input(
         label="Source folder",
-        placeholder=path_placeholder,
+        placeholder=f"{root / 'my-folder'}" if root else "/music/_inbox/my-folder",
         value=f"{root}{os.sep}" if root else "",
         autocomplete=folder_suggestions(root),
     ).classes("w-full")
@@ -195,14 +192,14 @@ def import_view() -> None:
     )
 
     genre_input = ui.input(
-        label="Genre", placeholder="Techno", autocomplete=genre_suggestions()
+        label="Genre", placeholder="Techno", autocomplete=suggestions("genre")
     ).classes("w-full")
     genre_input.tooltip(
         "A single value written to each track. Fill this in only if your beets "
         "path template uses $genre to file music into folders."
     )
     genres_input = ui.input(
-        label="Genres", placeholder="Rock; Jazz", autocomplete=genres_suggestions()
+        label="Genres", placeholder="Rock; Jazz", autocomplete=suggestions("genres")
     ).classes("w-full")
     genres_input.tooltip(
         "One or more genres separated by '; ', written as tags for downstream "
@@ -213,28 +210,45 @@ def import_view() -> None:
         "On: look up MusicBrainz/AcoustID matches and confirm each track from a "
         "diff. Off: import files as-is without changing tags."
     )
+    return _Controls(
+        root=root,
+        path=path_input,
+        genre=genre_input,
+        genres=genres_input,
+        autotag=autotag_checkbox,
+    )
+
+
+def _start(controls: _Controls, status: ui.label) -> None:
+    path = Path(controls.path.value)
+    if not path.exists():
+        logger.warning("Import requested for missing path: {}", path)
+        ui.notify(f"Path does not exist: {path}", type="negative")
+        return
+    try:
+        start_import(
+            library(),
+            [path],
+            autotag=controls.autotag.value,
+            genre=controls.genre.value,
+            genres=controls.genres.value,
+        )
+        status.set_text("Import running...")
+    except Exception as exc:  # noqa: BLE001 - surfaced to the browser
+        logger.exception("Failed to start import")
+        ui.notify(f"Failed to start import: {exc}", type="negative")
+
+
+def import_view() -> None:
+    """Render the import interface."""
+    ui.label("Import").classes("text-h4")
+    ui.label(
+        "Add music from a folder to your library. Only the source folder is required."
+    ).classes("text-caption")
+
+    controls = _render_controls()
     status = ui.label("No active import session.")
     task_container = ui.column().classes("w-full")
 
-    def start() -> None:
-        path = Path(path_input.value)
-        if not path.exists():
-            logger.warning("Import requested for missing path: {}", path)
-            ui.notify(f"Path does not exist: {path}", type="negative")
-            return
-        try:
-            start_import(
-                library(),
-                [path],
-                autotag=autotag_checkbox.value,
-                genre=genre_input.value,
-                genres=genres_input.value,
-            )
-            status.set_text("Import running...")
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("Failed to start import")
-            ui.notify(f"Failed to start import: {exc}", type="negative")
-
-    ui.button("Start import", on_click=start)
-
-    _start_poll(task_container, status, path_input, genre_input, genres_input, root)
+    ui.button("Start import", on_click=lambda: _start(controls, status))
+    _start_poll(controls, status, task_container)
