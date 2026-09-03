@@ -60,6 +60,18 @@ def test_filter_rows_positive_genre_match() -> None:
     assert [row["id"] for row in kept] == [1, 3]
 
 
+def test_row_keeps_id_and_year_numeric(tmp_path: Path) -> None:
+    # The table sorts these two columns numerically and keys its rows on id, so
+    # they must stay integers while every other column is display text.
+    lib, _ = _bootstrap_temp(tmp_path)
+    Item(db=lib, title="Sunshine", artist="Alice", year=2024, genres="Techno").add()
+
+    row = query_rows("")[0]
+    assert isinstance(row["id"], int)
+    assert row["year"] == 2024
+    assert row["genres"] == "Techno"
+
+
 @needs_ffmpeg
 def test_query_and_edit_existing_item(tmp_path: Path) -> None:
     lib, library_dir = _bootstrap_temp(tmp_path)
