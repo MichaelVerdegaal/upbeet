@@ -12,13 +12,19 @@ blocks when the MusicBrainz/AcoustID lookup cannot reach the network.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import sys
 
+from beets import logging as beets_logging
 from loguru import logger
 
 _configured = False
+
+# Frames to walk past when attributing a record: the standard library's own
+# logging module, and beets', which wraps it with one more call layer.
+_WRAPPER_FILES = (logging.__file__, beets_logging.__file__)
 
 
 class _InterceptHandler(logging.Handler):
@@ -30,10 +36,11 @@ class _InterceptHandler(logging.Handler):
         except ValueError:
             level = record.levelno
 
-        # Walk back to the frame that issued the log call so loguru attributes
-        # the message to the real caller instead of this handler.
-        frame, depth = logging.currentframe(), 2
-        while frame and frame.f_code.co_filename == logging.__file__:
+        # Count the frames back to the one that issued the log call, so loguru
+        # attributes the message to the real caller instead of to the logging
+        # machinery it came through.
+        frame, depth = inspect.currentframe(), 0
+        while frame and (depth == 0 or frame.f_code.co_filename in _WRAPPER_FILES):
             frame = frame.f_back
             depth += 1
 
@@ -62,7 +69,4 @@ def setup_logging() -> None:
     # messages the InterceptHandler can render; a plain logger here would feed
     # those to %-formatting and raise. Its level is thread-local, so
     # set_global_level covers the importer threads too.
-    from beets import logging as beets_logging
-
-    beets_logger = beets_logging.getLogger("beets")
-    beets_logger.set_global_level(logging.getLevelName(level))
+    beets_logging.getLogger("beets").set_global_level(logging.getLevelName(level))

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import os
 import shutil
 from pathlib import Path
@@ -11,9 +10,9 @@ import beets
 from beets import plugins
 from beets.library import Library
 from beets.ui import _open_library
+from loguru import logger
 
 _library: Library | None = None
-_log = logging.getLogger(__name__)
 
 
 def _resolve_beetsdir() -> str | None:
@@ -88,9 +87,9 @@ def bootstrap() -> Library:
 
     fpcalc = shutil.which("fpcalc")
     if fpcalc:
-        _log.debug("fpcalc found at %s", fpcalc)
+        logger.debug("fpcalc found at {}", fpcalc)
     else:
-        _log.warning("fpcalc not found on PATH; chroma fingerprinting is disabled")
+        logger.warning("fpcalc not found on PATH; chroma fingerprinting is disabled")
 
     return _library
 
