@@ -7,7 +7,7 @@ specification, non-goals, and milestone plan.
 
 ## Stack
 
-- Python 3.14
+- Python 3.13
 - uv for packaging
 - nicegui for the UI
 - beets as a library
@@ -15,6 +15,10 @@ specification, non-goals, and milestone plan.
 ## Layout
 
 - `upbeet/bootstrap.py` - beets process-global bootstrap.
+- `upbeet/items.py` - library item reads, writes, and the field table the views
+    render.
+- `upbeet/suggestions.py`, `upbeet/folders.py` - input suggestions, from the
+    library and from disk.
 - `upbeet/importing/` - ImportSession subclass, queue bridge, lifecycle, config overrides.
 - `upbeet/ui/` - NiceGUI views and entry point.
 - `tests/` - Unit tests.
