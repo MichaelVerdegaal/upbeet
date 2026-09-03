@@ -1,8 +1,8 @@
-"""Milestone 1 spike: bootstrap beets and run a stubbed import session.
+"""Tests for UpbeetImportSession against a real beets library.
 
-This test creates a self-contained beets library, imports a generated audio
-file with ``choose_item`` stubbed to ``Action.ASIS``, and queries the same
-``Library`` from a second thread while the session runs.
+These create a self-contained beets library, import a generated audio file with
+``choose_item`` answered from a second thread, and query the same ``Library``
+while the session runs.
 """
 
 from __future__ import annotations
@@ -103,9 +103,3 @@ def test_stubbed_import_as_is(tmp_path: Path) -> None:
 
     assert len(list(lib.items(""))) == 1
     assert any(count >= 0 for count in query_results)
-
-
-if __name__ == "__main__":
-    import pytest
-
-    pytest.main([__file__, "-v"])

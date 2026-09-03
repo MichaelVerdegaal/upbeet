@@ -8,8 +8,8 @@ sweep of the library is far cheaper than one query per field on each editor open
 ``genre`` and ``genres`` are kept apart because they are different fields.
 ``genres``, ``artists`` and ``albumartists`` are built-in multi-valued fields,
 so beets has already split each into individual values; ``genre`` is a flexible
-attribute holding whole strings as typed. Splitting and joining is beets' job in
-every case, so the raw column value goes through the field's own ``parse``.
+attribute holding whole strings as typed. Splitting is beets' job in either
+case, so a multi-valued column goes through the field's own ``parse``.
 
 ``album`` and ``albumartist`` are built-in single-valued columns. Their distinct
 values are the browse containers and presenters that a DJ set or full-set upload
@@ -20,108 +20,78 @@ widget to maintain.
 
 from __future__ import annotations
 
+import sqlite3
+
+from beets.dbcore.db import Transaction
 from beets.library import Item
 
 from .bootstrap import library
+from .items import split_multi
 
-_genre_values: set[str] | None = None
-_multi_values: dict[str, set[str]] | None = None
-_album_values: set[str] | None = None
-_albumartist_values: set[str] | None = None
+# Flexible attributes, held as whole strings as typed.
+_FLEX_FIELDS = ("genre",)
+
+# Built-in multi-valued (DelimitedString) columns. beets stores the joined
+# string but splits it on read, so each distinct individual value is offered on
+# its own.
+_MULTI_FIELDS = ("genres", "artists", "albumartists")
 
 # Built-in single-valued columns whose distinct values are offered as-is.
 _PLAIN_FIELDS = ("album", "albumartist")
 
-# Built-in multi-valued (DelimitedString) columns. beets stores the joined
-# string but splits it on read, so each distinct individual value is offered on
-# its own, through the field's own ``parse``.
-_MULTI_FIELDS = ("genres", "artists", "albumartists")
+SUGGESTED_FIELDS = _FLEX_FIELDS + _MULTI_FIELDS + _PLAIN_FIELDS
+
+_cache: dict[str, set[str]] | None = None
 
 
-def _rebuild() -> None:
-    """Collect every set in one read-only pass.
+def _distinct(tx: Transaction, field: str) -> list[sqlite3.Row]:
+    """Every non-empty distinct value of a built-in column."""
+    return tx.query(
+        f"SELECT DISTINCT {field} FROM {Item._table} "
+        f"WHERE {field} IS NOT NULL AND {field} != ''"
+    )
+
+
+def _rebuild() -> dict[str, set[str]]:
+    """Collect every field's values in one read-only pass.
 
     Reading every Item to get one field costs about 300x more: ~3.7s against a
     20k-item library versus ~11ms here, and this runs on the event loop.
     """
-    global _genre_values, _multi_values, _album_values, _albumartist_values
-    genre: set[str] = set()
-    multi: dict[str, set[str]] = {field: set() for field in _MULTI_FIELDS}
-    plain: dict[str, set[str]] = {field: set() for field in _PLAIN_FIELDS}
-
+    values: dict[str, set[str]] = {field: set() for field in SUGGESTED_FIELDS}
     with library().transaction() as tx:
-        for (value,) in tx.query(
-            f"SELECT DISTINCT value FROM {Item._flex_table} WHERE key = ?",
-            ("genre",),
-        ):
-            if value:
-                genre.add(value)
+        for field in _FLEX_FIELDS:
+            for (value,) in tx.query(
+                f"SELECT DISTINCT value FROM {Item._flex_table} WHERE key = ?",
+                (field,),
+            ):
+                if value:
+                    values[field].add(value)
         for field in _MULTI_FIELDS:
-            parse = Item._fields[field].parse
-            for (value,) in tx.query(
-                f"SELECT DISTINCT {field} FROM {Item._table} "
-                f"WHERE {field} IS NOT NULL AND {field} != ''"
-            ):
-                multi[field].update(parse(value))
+            for (value,) in _distinct(tx, field):
+                values[field].update(split_multi(field, value))
         for field in _PLAIN_FIELDS:
-            for (value,) in tx.query(
-                f"SELECT DISTINCT {field} FROM {Item._table} "
-                f"WHERE {field} IS NOT NULL AND {field} != ''"
-            ):
-                plain[field].add(value)
-
-    _genre_values = genre
-    _multi_values = multi
-    _album_values, _albumartist_values = plain["album"], plain["albumartist"]
+            for (value,) in _distinct(tx, field):
+                values[field].add(value)
+    return values
 
 
-def genre_suggestions() -> list[str]:
-    """Distinct values of the flexible ``genre`` attribute, sorted."""
-    if _genre_values is None:
-        _rebuild()
-    return sorted(_genre_values or ())
+def suggestions(field: str) -> list[str]:
+    """Distinct values of ``field`` already in the library, sorted.
 
+    Args:
+        field: One of ``SUGGESTED_FIELDS``.
 
-def _multi_suggestions(field: str) -> list[str]:
-    """Distinct individual values of a built-in multi-valued field, sorted."""
-    if _multi_values is None:
-        _rebuild()
-    return sorted((_multi_values or {}).get(field, ()))
-
-
-def genres_suggestions() -> list[str]:
-    """Distinct values of the built-in ``genres`` field, sorted."""
-    return _multi_suggestions("genres")
-
-
-def artists_suggestions() -> list[str]:
-    """Distinct values of the built-in ``artists`` field, sorted."""
-    return _multi_suggestions("artists")
-
-
-def albumartists_suggestions() -> list[str]:
-    """Distinct values of the built-in ``albumartists`` field, sorted."""
-    return _multi_suggestions("albumartists")
-
-
-def album_suggestions() -> list[str]:
-    """Distinct values of the built-in ``album`` field, sorted."""
-    if _album_values is None:
-        _rebuild()
-    return sorted(_album_values or ())
-
-
-def albumartist_suggestions() -> list[str]:
-    """Distinct values of the built-in ``albumartist`` field, sorted."""
-    if _albumartist_values is None:
-        _rebuild()
-    return sorted(_albumartist_values or ())
+    Raises:
+        KeyError: If no suggestions are collected for that field.
+    """
+    global _cache
+    if _cache is None:
+        _cache = _rebuild()
+    return sorted(_cache[field])
 
 
 def invalidate_suggestions() -> None:
-    """Drop every cache so the next read rebuilds them."""
-    global _genre_values, _multi_values, _album_values, _albumartist_values
-    _genre_values = None
-    _multi_values = None
-    _album_values = None
-    _albumartist_values = None
+    """Drop the cache so the next read rebuilds it."""
+    global _cache
+    _cache = None

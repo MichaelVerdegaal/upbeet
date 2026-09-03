@@ -32,7 +32,3 @@ library: {(tmp_path / "library.db").as_posix()}
         runner.start_import(lib, [tmp_path / "inbox"])
 
     assert runner.current_session() is None
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
