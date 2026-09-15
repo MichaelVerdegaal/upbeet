@@ -6,6 +6,7 @@ This guide assumes Upbeet is already running and the source music folder is moun
 
 - Only one import session runs at a time. If a session is already active, the Start import button is disabled.
 - beets reads its config from `$UPBEET_MUSIC_DIR/beets-config`, or from `BEETSDIR` if you set it. Changing the config needs a container restart.
+- The source directory must be writable. Imports move successful files into the library and remove them from the source directory.
 
 ## Steps
 
@@ -24,7 +25,7 @@ This guide assumes Upbeet is already running and the source music folder is moun
 
 ## What happens next
 
-beets copies files from `_inbox` into `library/` according to its path template and writes tags. Upbeet does not trigger Navidrome, Symfonium, or any downstream tool.
+beets moves files from `_inbox` into `library/` according to its path template and writes tags. Upbeet does not trigger Navidrome, Symfonium, or any downstream tool.
 
 ## Troubleshooting
 

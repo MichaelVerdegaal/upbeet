@@ -103,3 +103,11 @@ def test_stubbed_import_as_is(tmp_path: Path) -> None:
 
     assert len(list(lib.items(""))) == 1
     assert any(count >= 0 for count in query_results)
+    assert not (inbox_dir / "Artist - Track.mp3").exists()
+    assert len(list((tmp_path / "library").rglob("*.mp3"))) == 1
+
+
+if __name__ == "__main__":
+    import pytest
+
+    pytest.main([__file__, "-v"])
