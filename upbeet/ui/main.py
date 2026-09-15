@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from loguru import logger
-from nicegui import app, ui
+from nicegui import Client, app, ui
 
 # Absolute imports, unlike the rest of the package: with reload enabled
 # NiceGUI re-imports this entry module as __mp_main__ with no package context,
@@ -26,6 +26,20 @@ def main() -> None:
     # ui.run's reconnect_timeout, so a brief network drop does not abort an
     # import the way on_disconnect would.
     app.on_delete(abort_current_session)
+
+    # A prompt that never appears could be a browser that reconnected to a
+    # restarted server without picking up the poll timer again. Logging every
+    # (re)connect and disconnect makes that timeline visible in the container
+    # logs, and the browser-console line marks it on the client side too.
+    def _log_connect(client: Client) -> None:
+        logger.info("Browser connected (client {})", client.id)
+        client.run_javascript("console.log('[upbeet] connected to server')")
+
+    def _log_disconnect(client: Client) -> None:
+        logger.info("Browser disconnected (client {})", client.id)
+
+    app.on_connect(_log_connect)
+    app.on_disconnect(_log_disconnect)
 
     # Cap the width and center it: full-bleed controls are a long mouse
     # journey on a wide monitor.

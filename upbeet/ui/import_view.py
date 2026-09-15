@@ -94,6 +94,7 @@ def _render_task(
 
         # A TrackMatch, an importer.Action, or the ABORT sentinel.
         def choose(value: Any) -> None:
+            logger.info("Import choice sent from UI: {}", value)
             session.from_ui.put(value)
             container.clear()
 
@@ -122,6 +123,7 @@ def _render_duplicate(
 
         # A DuplicateAction or the ABORT sentinel.
         def choose(action: Any) -> None:
+            logger.info("Import duplicate action sent from UI: {}", action)
             session.from_ui.put(action)
             container.clear()
 
@@ -139,20 +141,41 @@ def _start_poll(
     # so hold onto it here until the completion sentinel has been drained.
     tracked: UpbeetImportSession | None = None
     failed = False
+    ticks = 0
 
     def poll() -> None:
-        nonlocal tracked, failed
+        nonlocal tracked, failed, ticks
+
+        # If "import running" never turns into a prompt, the first suspect is a
+        # dead poll loop. The first-tick line proves it started; the periodic
+        # heartbeat (DEBUG) proves it is still ticking, and whether it can see
+        # the running session at all.
+        ticks += 1
+        if ticks == 1:
+            logger.info("Import poll loop started")
+        elif ticks % 100 == 0:
+            logger.debug(
+                "Import poll alive (tick {}, session={})",
+                ticks,
+                "yes" if current_session() is not None else "no",
+            )
 
         session = current_session() or tracked
         if session is None:
             return
         if session is not tracked:
             tracked, failed = session, False
+            logger.info(
+                "Import poll attached to session (to_ui qsize={})",
+                session.to_ui.qsize(),
+            )
 
         try:
             message = session.to_ui.get_nowait()
         except queue.Empty:
             return
+
+        logger.info("Import poll received {} from to_ui", type(message).__name__)
 
         # The message protocol is the one UpbeetImportSession puts on to_ui:
         # an exception, the None completion sentinel, a tagged duplicate
@@ -170,8 +193,14 @@ def _start_poll(
                     status.set_text("Import finished.")
                 container.clear()
             case ("duplicate", duplicate_task):
+                logger.info("Import poll rendering duplicate prompt")
                 _render_duplicate(duplicate_task, session, container)
             case task:
+                logger.info(
+                    "Import poll rendering choice for {} - {}",
+                    task.item.artist,
+                    task.item.title,
+                )
                 _render_task(task, session, container)
 
     ui.timer(interval=_POLL_INTERVAL, callback=poll)

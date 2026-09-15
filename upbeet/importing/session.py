@@ -55,6 +55,10 @@ class UpbeetImportSession(importer.ImportSession):
             len(task.candidates),
         )
         self.to_ui.put(task)
+        logger.debug(
+            "Queued task on to_ui (qsize={}); blocking for a choice",
+            self.to_ui.qsize(),
+        )
         return self._wait_for_choice()
 
     def choose_match(self, task: importer.ImportTask) -> Any:
