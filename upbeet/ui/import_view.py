@@ -18,7 +18,9 @@ from ..bootstrap import library
 from ..folders import folder_suggestions, source_root
 from ..importing.runner import current_session, start_import
 from ..importing.session import ABORT, UpbeetImportSession
+from ..items import field_text
 from ..suggestions import invalidate_suggestions, suggestions
+from .item_editor import build_field_inputs
 
 _POLL_INTERVAL = 0.1
 
@@ -105,10 +107,39 @@ def _render_task(
         else:
             ui.label("No candidates")
 
+        # Editing the fields yourself, then importing as-is, is the way out when
+        # autotag has nothing to offer. Open by default in that case, since the
+        # only other options are import-untouched or skip-and-fix-later. The
+        # worker is parked on from_ui, so mutating task.item here is safe: the
+        # queue hand-off publishes the edits before choose_item reads them back.
+        with ui.expansion(
+            "Edit fields", icon="edit", value=not task.candidates
+        ).classes("w-full"):
+            ui.label("Set the tags yourself, then import with your values.").classes(
+                "text-caption"
+            )
+            inputs = build_field_inputs(item)
+
+            def import_with_edits() -> None:
+                for field, input_ in inputs.items():
+                    if input_.value != field_text(item, field):
+                        item[field] = input_.value
+                choose(importer.Action.ASIS)
+
+            ui.button("Import with edits", on_click=import_with_edits)
+
         with ui.row().classes("q-gutter-sm"):
-            ui.button("As-is", on_click=lambda: choose(importer.Action.ASIS))
-            ui.button("Skip", on_click=lambda: choose(importer.Action.SKIP))
-            ui.button("Abort", on_click=lambda: choose(ABORT), color="negative")
+            asis = ui.button(
+                "Import as-is", on_click=lambda: choose(importer.Action.ASIS)
+            )
+            asis.tooltip("Add the file with its current tags, unchanged.")
+            skip = ui.button("Skip", on_click=lambda: choose(importer.Action.SKIP))
+            skip.tooltip(
+                "Do not import this file. It stays where it is; move on to the "
+                "next one."
+            )
+            abort = ui.button("Abort", on_click=lambda: choose(ABORT), color="negative")
+            abort.tooltip("Stop the whole import session now.")
 
 
 def _render_duplicate(

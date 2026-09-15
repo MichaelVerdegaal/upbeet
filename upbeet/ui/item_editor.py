@@ -11,6 +11,8 @@ from ..bootstrap import library
 from ..items import EDITABLE_FIELDS, field_label, field_text, save_item
 from ..suggestions import SUGGESTED_FIELDS, invalidate_suggestions, suggestions
 
+__all__ = ["build_field_inputs", "open_editor"]
+
 # Example text shown greyed-out in each empty input.
 _PLACEHOLDERS = {
     "artist": "Alice feat. Bob",
@@ -33,6 +35,26 @@ _HINTS = {
     "albumartists": "Individual album artists, separated by '; '.",
     "genres": "One or more genres, separated by '; '.",
 }
+
+
+def build_field_inputs(item: Item) -> dict[str, ui.input]:
+    """Build one input per editable field, prefilled from ``item``.
+
+    Shared by the library editor and the import view so both show the same
+    labels, placeholders, hints, and autocomplete. Must be called inside a
+    NiceGUI layout context; the inputs are added to it in field order.
+    """
+    inputs: dict[str, ui.input] = {}
+    for field in EDITABLE_FIELDS:
+        inputs[field] = ui.input(
+            label=field_label(field),
+            value=field_text(item, field),
+            placeholder=_PLACEHOLDERS.get(field),
+            autocomplete=(suggestions(field) if field in SUGGESTED_FIELDS else None),
+        ).classes("w-full")
+        if field in _HINTS:
+            inputs[field].tooltip(_HINTS[field])
+    return inputs
 
 
 def open_editor(
@@ -61,18 +83,7 @@ def open_editor(
 
     with ui.dialog() as dialog, ui.card().classes("w-[40rem] max-w-full"):
         title_label = ui.label(f"Edit item {item['id']}").classes("text-h6")
-        inputs: dict[str, ui.input] = {}
-        for field in EDITABLE_FIELDS:
-            inputs[field] = ui.input(
-                label=field_label(field),
-                value=field_text(item, field),
-                placeholder=_PLACEHOLDERS.get(field),
-                autocomplete=(
-                    suggestions(field) if field in SUGGESTED_FIELDS else None
-                ),
-            ).classes("w-full")
-            if field in _HINTS:
-                inputs[field].tooltip(_HINTS[field])
+        inputs = build_field_inputs(item)
 
         # The dialog stays open while the cursor moves between rows, so the item
         # being edited (and thus the baseline that ``save`` diffs against) is

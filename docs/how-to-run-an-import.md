@@ -17,9 +17,10 @@ This guide assumes Upbeet is already running and the source music folder is moun
 5. Click **Start import**.
 6. If Autotag is on, Upbeet shows each track with its candidates. Choose:
     - **Apply** under a candidate to import with that match.
-    - **As-is** to import the file without changing tags.
-    - **Skip** to leave the file out of the library.
-    - **Abort** to stop the session.
+    - **Edit fields** to set the tags yourself, then **Import with edits** to add the file with your values. This panel opens automatically when there are no candidates, so a track autotag cannot match still goes in with the right tags in one pass instead of being skipped and fixed later.
+    - **Import as-is** to add the file with its current tags, unchanged.
+    - **Skip** to *not* import this file: it stays where it is and the import moves to the next track.
+    - **Abort** to stop the whole session.
 7. If beets detects a duplicate, choose an action from the duplicate prompt.
 8. When the session finishes, the status changes to "Import finished."
 

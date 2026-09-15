@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 from beets import importer
+from beets.library import Item
 from nicegui.testing import User
 
 from upbeet.ui import import_view
@@ -30,9 +31,13 @@ class _StubSession:
 
 
 def _stub_task(artist: str, title: str) -> SimpleNamespace:
-    """A stand-in for the SingletonImportTask fields ``_render_task`` reads."""
+    """A stand-in for the SingletonImportTask fields ``_render_task`` reads.
+
+    The item is a real beets ``Item`` so the field editor can read and mutate
+    it the way an ASIS-with-edits import does.
+    """
     return SimpleNamespace(
-        item=SimpleNamespace(artist=artist, title=title, album=""),
+        item=Item(artist=artist, title=title, album=""),
         candidates=[],
     )
 
@@ -49,10 +54,31 @@ async def test_prompt_renders_and_choice_routes_back(
     await user.open("/")
     await user.should_see("Current file", retries=50)
     await user.should_see("No candidates")
-    await user.should_see("As-is")
+    await user.should_see("Import as-is")
 
-    user.find("As-is").click()
+    user.find("Import as-is").click()
     assert session.from_ui.get(timeout=1) is importer.Action.ASIS
+
+
+async def test_edit_fields_mutates_item_and_imports_asis(
+    temp_library: Path,
+    user: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _StubSession()
+    monkeypatch.setattr(import_view, "current_session", lambda: session)
+    task = _stub_task("Unknown", "untitled")
+    session.to_ui.put(task)
+
+    await user.open("/")
+    # The edit panel is open by default when there are no candidates.
+    await user.should_see("Import with edits", retries=50)
+
+    user.find("Title").type(" - live")
+    user.find("Import with edits").click()
+
+    assert session.from_ui.get(timeout=1) is importer.Action.ASIS
+    assert task.item.title == "untitled - live"
 
 
 async def test_completion_reports_finished(
