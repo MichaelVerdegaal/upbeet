@@ -35,10 +35,7 @@ def test_folder_suggestions_lists_directories(tmp_path: Path) -> None:
     (tmp_path / "techno").mkdir()
     (tmp_path / "notes.txt").write_text("", encoding="utf-8")
 
-    assert folder_suggestions(tmp_path) == [
-        str(tmp_path / "hiphop-es"),
-        str(tmp_path / "techno"),
-    ]
+    assert folder_suggestions(tmp_path) == ["hiphop-es", "techno"]
 
 
 def test_folder_suggestions_walks_two_levels(tmp_path: Path) -> None:
@@ -47,16 +44,16 @@ def test_folder_suggestions_walks_two_levels(tmp_path: Path) -> None:
     (album / "deeper").mkdir()
 
     suggestions = folder_suggestions(tmp_path)
-    assert str(tmp_path / "artist") in suggestions
-    assert str(album) in suggestions
+    assert "artist" in suggestions
+    assert str(Path("artist") / "album") in suggestions
     # A third level is beyond the depth bound.
-    assert str(album / "deeper") not in suggestions
+    assert str(Path("artist") / "album" / "deeper") not in suggestions
 
 
 def test_folder_suggestions_skips_hidden(tmp_path: Path) -> None:
     (tmp_path / ".hidden").mkdir()
     (tmp_path / "shown").mkdir()
-    assert folder_suggestions(tmp_path) == [str(tmp_path / "shown")]
+    assert folder_suggestions(tmp_path) == ["shown"]
 
 
 @pytest.mark.parametrize("root", [None, Path("/does/not/exist")])

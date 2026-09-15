@@ -38,7 +38,11 @@ def source_root() -> Path | None:
 
 
 def folder_suggestions(root: Path | None) -> list[str]:
-    """Absolute paths of the directories under ``root``, for input autocomplete.
+    """Directory paths under ``root``, relative to it, for input autocomplete.
+
+    The import input hides ``root`` behind a prefix and edits only the part
+    inside it, so the suggestions are relative (``hiphop-es``, ``artist/album``)
+    rather than absolute.
 
     Walks up to ``_MAX_DEPTH`` levels deep and stops at ``_MAX_ENTRIES`` so the
     list stays bounded. Hidden directories are skipped. Returns an empty list
@@ -58,7 +62,7 @@ def folder_suggestions(root: Path | None) -> list[str]:
         for child in children:
             if child.name.startswith(".") or not child.is_dir():
                 continue
-            found.append(str(child))
+            found.append(str(child.relative_to(root)))
             if depth + 1 < _MAX_DEPTH:
                 stack.append((child, depth + 1))
 
