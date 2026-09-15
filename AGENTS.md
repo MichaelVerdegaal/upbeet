@@ -44,6 +44,23 @@ Build Docker image:
 docker build -t upbeet .
 ```
 
+## Testing the UI
+
+UI tests run the real page in-process with nicegui's test client, no browser and
+no server: `ui.run(root=build_ui)` under `nicegui.testing`. See
+`tests/conftest.py` for the `user` and `temp_library` fixtures and
+`tests/test_import_view.py` for the interactive-import poll loop.
+
+Drive the UI this way, not with a real browser. This project runs in a web
+sandbox that kills spawned Chromium/server processes, so Playwright-style tests
+are a dead end here; the `User` client runs timers and event handlers in the
+app's own event loop, which is what the import view's poll loop needs.
+
+One path is not reproducible in-process: a browser reconnecting after a server
+restart (one process means one poll timer). If that regresses, reproduce it
+against a running container and read the connect/disconnect and poll-loop log
+lines in `ui/main.py` and `ui/import_view.py` to see which link fails.
+
 ## Deployment
 
 `.github/workflows/publish.yml` runs the tests, then builds and pushes
