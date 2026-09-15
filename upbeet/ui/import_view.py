@@ -211,14 +211,22 @@ def _render_controls() -> _Controls:
     root = source_root()
     path_input = ui.input(
         label="Source folder",
-        placeholder=f"{root / 'my-folder'}" if root else "/music/_inbox/my-folder",
-        value=f"{root}{os.sep}" if root else "",
+        placeholder="my-folder" if root else "/music/_inbox/my-folder",
         autocomplete=folder_suggestions(root),
     ).classes("w-full")
-    path_input.tooltip(
-        "Absolute path to the folder to import. Inside Docker it must match the "
-        "host path."
-    )
+    if root is not None:
+        # Show the root as a fixed prefix so only the folder inside it is typed
+        # or picked from the suggestions; the value stays relative to the root.
+        path_input.props(f'prefix="{root}{os.sep}"')
+        path_input.tooltip(
+            "Folder to import, relative to your inbox. Pick one from the list or "
+            "type its name."
+        )
+    else:
+        path_input.tooltip(
+            "Absolute path to the folder to import. Inside Docker it must match "
+            "the host path."
+        )
 
     genre_input = ui.input(
         label="Genre", placeholder="Techno", autocomplete=suggestions("genre")
@@ -234,7 +242,7 @@ def _render_controls() -> _Controls:
         "One or more genres separated by '; ', written as tags for downstream "
         "players (Navidrome, Symfonium) to browse by."
     )
-    autotag_checkbox = ui.checkbox("Autotag", value=False)
+    autotag_checkbox = ui.checkbox("Autotag", value=True)
     autotag_checkbox.tooltip(
         "On: look up MusicBrainz/AcoustID matches and confirm each track from a "
         "diff. Off: import files as-is without changing tags."
@@ -248,8 +256,20 @@ def _render_controls() -> _Controls:
     )
 
 
+def _resolve_path(controls: _Controls) -> Path:
+    """Full path to import from the (root-relative) source input.
+
+    When a root is set the input holds only the part inside it (the prefix hides
+    the root), so join the two; without a root the input is an absolute path.
+    """
+    value = controls.path.value.strip()
+    if controls.root is not None:
+        return controls.root / value
+    return Path(value)
+
+
 def _start(controls: _Controls, status: ui.label) -> None:
-    path = Path(controls.path.value)
+    path = _resolve_path(controls)
     if not path.exists():
         logger.warning("Import requested for missing path: {}", path)
         ui.notify(f"Path does not exist: {path}", type="negative")
