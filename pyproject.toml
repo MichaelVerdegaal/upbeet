@@ -30,8 +30,19 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    # The nicegui.testing "user" client drives the real page in-process (no
+    # browser), and its fixtures are async, so pytest-asyncio runs them.
+    "pytest-asyncio>=1.0",
     "zensical>=0.0.55",
 ]
+
+[tool.pytest.ini_options]
+# The nicegui user fixtures are async; auto mode runs them without per-test
+# markers. The user_plugin (not the full plugin) skips the Selenium-backed
+# Screen fixtures, so no browser or webdriver is needed.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-p nicegui.testing.user_plugin"
 
 [tool.hatch.build.targets.wheel]
 packages = ["upbeet"]
