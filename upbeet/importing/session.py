@@ -6,6 +6,7 @@ import queue
 from pathlib import Path
 from typing import Any
 
+import mediafile
 from beets import importer
 from beets.library import Library
 from beets.util import bytestring_path
@@ -13,6 +14,29 @@ from loguru import logger
 
 ABORT = object()
 """Sentinel put on ``from_ui`` to unwind a session waiting on a decision."""
+
+# Suffixes beets can import, used to size the "songs left" counter up front.
+_AUDIO_SUFFIXES = frozenset(f".{ext}" for ext in mediafile.TYPES)
+
+
+def _count_audio_files(paths: list[Path]) -> int:
+    """Count importable audio files under ``paths``, recursing into folders.
+
+    A best-effort total for the progress counter, so a missing path or an
+    unreadable folder counts as zero rather than raising.
+    """
+    total = 0
+    for path in paths:
+        if path.is_file():
+            if path.suffix.lower() in _AUDIO_SUFFIXES:
+                total += 1
+        elif path.is_dir():
+            total += sum(
+                1
+                for child in path.rglob("*")
+                if child.is_file() and child.suffix.lower() in _AUDIO_SUFFIXES
+            )
+    return total
 
 
 class UpbeetImportSession(importer.ImportSession):
@@ -37,6 +61,10 @@ class UpbeetImportSession(importer.ImportSession):
         )
         self.to_ui = to_ui
         self.from_ui = from_ui
+        # Progress counters read by the UI poll loop. ``total`` is the files
+        # found up front; ``tagged`` counts the tracks resolved so far.
+        self.total = _count_audio_files(paths)
+        self.tagged = 0
 
     def _wait_for_choice(self) -> Any:
         """Block until the UI answers, translating ``ABORT`` into an unwind."""
@@ -59,7 +87,11 @@ class UpbeetImportSession(importer.ImportSession):
             "Queued task on to_ui (qsize={}); blocking for a choice",
             self.to_ui.qsize(),
         )
-        return self._wait_for_choice()
+        choice = self._wait_for_choice()
+        # Reached only when the choice is not ABORT (that raises), so every
+        # resolved track counts once, whether imported, edited, or skipped.
+        self.tagged += 1
+        return choice
 
     def choose_match(self, task: importer.ImportTask) -> Any:
         # Singleton-only pipeline; this should not be reached.

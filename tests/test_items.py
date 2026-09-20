@@ -7,10 +7,33 @@ from pathlib import Path
 
 from beets.library import Item, Library
 
-from upbeet.items import filter_rows, query_rows, save_item, set_genres
+from upbeet.items import (
+    apply_track_edits,
+    filter_rows,
+    query_rows,
+    save_item,
+    set_genres,
+)
 from upbeet.suggestions import invalidate_suggestions, suggestions
 
 from .helpers import bootstrap_temp_library, make_silent_mp3, needs_ffmpeg
+
+
+def test_apply_track_edits_derives_singular_artist() -> None:
+    item = Item(artist="P Money", title="Gunfingers")
+    apply_track_edits(item, {"artists": "P Money; JME; Wiley", "title": "Gunfingers"})
+
+    assert item["artists"] == ["P Money", "JME", "Wiley"]
+    assert item["artist"] == "P Money & JME & Wiley"
+
+
+def test_apply_track_edits_keeps_singular_when_multi_untouched() -> None:
+    # A blank Artists field must not wipe an artist the file already carries.
+    item = Item(artist="P Money", title="Gunfingers")
+    apply_track_edits(item, {"artists": "", "title": "Gunfingers (live)"})
+
+    assert item["artist"] == "P Money"
+    assert item["title"] == "Gunfingers (live)"
 
 
 def _bootstrap_temp(tmp: Path) -> tuple[Library, Path]:

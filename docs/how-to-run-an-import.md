@@ -11,13 +11,13 @@ This guide assumes Upbeet is already running and the source music folder is moun
 ## Steps
 
 1. Open Upbeet in a browser and select the **Import** tab.
-2. Pick the source folder. The field is anchored at your `_inbox` (shown as a fixed prefix) and suggests the folders inside it, so you enter only the folder name (for example, `hiphop-es`) and usually pick it from the list.
-3. Fill in **Genre** if your path template uses it, and **Genres** for downstream players. Hover either field for a reminder of its format and purpose.
+2. Pick the source folder from the **Source folder** dropdown. It is anchored at your `_inbox` (shown as a fixed prefix) and lists the folders inside it, so you just choose one (for example, `hiphop-es`).
+3. Fill in **Genres** for downstream players (for example, `Rock; Jazz`). Hover the field for a reminder of its format.
 4. **Autotag** is on by default, so beets looks up MusicBrainz/AcoustID candidates and shows the diff view. Uncheck it for quick as-is imports.
-5. Click **Start import**.
+5. Click **Start import**. A progress line shows how many tracks you have tagged this session and how many are left.
 6. If Autotag is on, Upbeet shows each track with its candidates. Choose:
     - **Apply** under a candidate to import with that match.
-    - **Edit fields** to set the tags yourself, then **Import with edits** to add the file with your values. This panel opens automatically when there are no candidates, so a track autotag cannot match still goes in with the right tags in one pass instead of being skipped and fixed later.
+    - **Edit fields** to set the tags yourself, then **Import with edits** to add the file with your values. Fill in **Artists** (`; ` separated) once; the display artist is derived from it (`P Money & JME & Wiley`). This panel opens automatically when there are no candidates, so a track autotag cannot match still goes in with the right tags in one pass instead of being skipped and fixed later.
     - **Import as-is** to add the file with its current tags, unchanged.
     - **Skip** to *not* import this file: it stays where it is and the import moves to the next track.
     - **Abort** to stop the whole session.

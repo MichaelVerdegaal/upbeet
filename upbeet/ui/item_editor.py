@@ -37,15 +37,21 @@ _HINTS = {
 }
 
 
-def build_field_inputs(item: Item) -> dict[str, ui.input]:
-    """Build one input per editable field, prefilled from ``item``.
+def build_field_inputs(
+    item: Item, fields: tuple[str, ...] = EDITABLE_FIELDS
+) -> dict[str, ui.input]:
+    """Build one input per field in ``fields``, prefilled from ``item``.
 
     Shared by the library editor and the import view so both show the same
     labels, placeholders, hints, and autocomplete. Must be called inside a
-    NiceGUI layout context; the inputs are added to it in field order.
+    NiceGUI layout context; the inputs are added to it in the given order.
+
+    Args:
+        item: The item whose values prefill the inputs.
+        fields: Which fields to render, defaulting to every editable field.
     """
     inputs: dict[str, ui.input] = {}
-    for field in EDITABLE_FIELDS:
+    for field in fields:
         inputs[field] = ui.input(
             label=field_label(field),
             value=field_text(item, field),
