@@ -76,6 +76,34 @@ def field_text(item: Item, field: str) -> str:
     return str(value) if value else ""
 
 
+# The import editor shows only the multi-valued name field; the verbatim
+# singular is derived from it so the user fills each artist in once. " & " reads
+# as the natural display join ("P Money & JME & Wiley").
+DERIVED_SINGULARS = {"artists": "artist", "albumartists": "albumartist"}
+
+
+def apply_track_edits(item: Item, values: dict[str, str]) -> None:
+    """Write import-editor values onto ``item``, deriving singular name fields.
+
+    Only fields whose value differs from the item's current text are written, so
+    an untouched field keeps whatever the file already carries. Writing a
+    non-empty ``artists``/``albumartists`` also sets its singular display
+    counterpart (``artist``/``albumartist``) by joining the parsed values with
+    ' & '; a cleared multi-field leaves the singular alone rather than wiping it.
+
+    Args:
+        item: The task item being imported, mutated in place.
+        values: Field name to raw input text, as shown in the editor.
+    """
+    for field, value in values.items():
+        if value == field_text(item, field):
+            continue
+        item[field] = value
+        singular = DERIVED_SINGULARS.get(field)
+        if singular is not None and value.strip():
+            item[singular] = " & ".join(split_multi(field, value))
+
+
 def item_to_row(item: Item) -> dict[str, object]:
     """Map one item onto the table row the library view renders.
 

@@ -18,11 +18,16 @@ from ..bootstrap import library
 from ..folders import folder_suggestions, source_root
 from ..importing.runner import current_session, start_import
 from ..importing.session import ABORT, UpbeetImportSession
-from ..items import field_text
+from ..items import apply_track_edits
 from ..suggestions import invalidate_suggestions, suggestions
 from .item_editor import build_field_inputs
 
 _POLL_INTERVAL = 0.1
+
+# The import editor shows only the multi-valued artist fields; their singular
+# display counterparts are derived on import (see ``apply_track_edits``), so the
+# user tags each track once.
+_IMPORT_EDIT_FIELDS = ("title", "artists", "albumartists", "album", "year", "genres")
 
 # ASK is the "prompt the user" default, not a resolution: beets has no handler
 # for it, so choosing it would silently mean "keep all". Its own CLI drops it
@@ -39,26 +44,30 @@ class _Controls:
     """The import form's inputs, which travel together.
 
     ``root`` is the folder the source input is anchored at, kept alongside the
-    widgets because the folder suggestions are rebuilt from it.
+    widgets because the folder options are rebuilt from it. ``path`` is a
+    dropdown of the folders inside ``root`` when there is one, or a plain input
+    for an absolute path when there is not.
     """
 
     root: Path | None
-    path: ui.input
-    genre: ui.input
+    path: ui.select | ui.input
     genres: ui.input
     autotag: ui.checkbox
 
     def refresh_suggestions(self) -> None:
-        """Refresh every input's suggestions once an import has added items.
+        """Refresh the inputs once an import has added items.
 
-        The genre caches are library-derived and now hold the new values; the
-        imported folders have moved out of the inbox, so the source suggestions
-        are rebuilt from disk too.
+        The genre cache is library-derived and now holds the new values; the
+        imported folders have moved out of the inbox, so the source folder list
+        is rebuilt from disk too.
         """
         invalidate_suggestions()
-        self.genre.set_autocomplete(suggestions("genre"))
         self.genres.set_autocomplete(suggestions("genres"))
-        self.path.set_autocomplete(folder_suggestions(self.root))
+        folders = folder_suggestions(self.root)
+        if isinstance(self.path, ui.select):
+            self.path.set_options(folders)
+        else:
+            self.path.set_autocomplete(folders)
 
 
 def _format_distance(distance: Distance) -> str:
@@ -115,15 +124,16 @@ def _render_task(
         with ui.expansion(
             "Edit fields", icon="edit", value=not task.candidates
         ).classes("w-full"):
-            ui.label("Set the tags yourself, then import with your values.").classes(
-                "text-caption"
-            )
-            inputs = build_field_inputs(item)
+            ui.label(
+                "Set the tags yourself, then import with your values. The display "
+                "artist is filled in from Artists."
+            ).classes("text-caption")
+            inputs = build_field_inputs(item, _IMPORT_EDIT_FIELDS)
 
             def import_with_edits() -> None:
-                for field, input_ in inputs.items():
-                    if input_.value != field_text(item, field):
-                        item[field] = input_.value
+                apply_track_edits(
+                    item, {field: input_.value for field, input_ in inputs.items()}
+                )
                 choose(importer.Action.ASIS)
 
             ui.button("Import with edits", on_click=import_with_edits)
@@ -133,7 +143,9 @@ def _render_task(
                 "Import as-is", on_click=lambda: choose(importer.Action.ASIS)
             )
             asis.tooltip("Add the file with its current tags, unchanged.")
-            skip = ui.button("Skip", on_click=lambda: choose(importer.Action.SKIP))
+            skip = ui.button(
+                "Skip", on_click=lambda: choose(importer.Action.SKIP), color="grey"
+            )
             skip.tooltip(
                 "Do not import this file. It stays where it is; move on to the "
                 "next one."
@@ -163,9 +175,16 @@ def _render_duplicate(
                 ui.button(action.text, on_click=lambda a=action: choose(a))
 
 
+def _format_counts(session: UpbeetImportSession) -> str:
+    """Progress line for one session: tagged so far and files left."""
+    remaining = max(session.total - session.tagged, 0)
+    return f"Tagged this session: {session.tagged}  ·  Remaining: {remaining}"
+
+
 def _start_poll(
     controls: _Controls,
     status: ui.label,
+    counts: ui.label,
     container: ui.element,
 ) -> None:
     # The runner drops its reference to the session as soon as run() returns,
@@ -200,6 +219,10 @@ def _start_poll(
                 "Import poll attached to session (to_ui qsize={})",
                 session.to_ui.qsize(),
             )
+
+        # Refresh the progress line every tick so it follows the worker's
+        # counter without waiting for the next prompt to arrive.
+        counts.set_text(_format_counts(session))
 
         try:
             message = session.to_ui.get_nowait()
@@ -237,35 +260,36 @@ def _start_poll(
     ui.timer(interval=_POLL_INTERVAL, callback=poll)
 
 
-def _render_controls() -> _Controls:
-    """Build the import form."""
-    root = source_root()
-    path_input = ui.input(
-        label="Source folder",
-        placeholder="my-folder" if root else "/music/_inbox/my-folder",
-        autocomplete=folder_suggestions(root),
-    ).classes("w-full")
-    if root is not None:
-        # Show the root as a fixed prefix so only the folder inside it is typed
-        # or picked from the suggestions; the value stays relative to the root.
-        path_input.props(f'prefix="{root}{os.sep}"')
-        path_input.tooltip(
-            "Folder to import, relative to your inbox. Pick one from the list or "
-            "type its name."
-        )
-    else:
+def _render_source_folder(root: Path | None) -> ui.select | ui.input:
+    """Build the source-folder control.
+
+    With an inbox root, a dropdown of the folders inside it: the root shows as a
+    fixed prefix and the value is the folder picked from it. Without a root (a
+    dev run with ``UPBEET_MUSIC_DIR`` unset), a plain input for an absolute path.
+    """
+    if root is None:
+        path_input = ui.input(
+            label="Source folder", placeholder="/music/_inbox/my-folder"
+        ).classes("w-full")
         path_input.tooltip(
             "Absolute path to the folder to import. Inside Docker it must match "
             "the host path."
         )
+        return path_input
 
-    genre_input = ui.input(
-        label="Genre", placeholder="Techno", autocomplete=suggestions("genre")
+    path_select = ui.select(
+        options=folder_suggestions(root), label="Source folder"
     ).classes("w-full")
-    genre_input.tooltip(
-        "A single value written to each track. Fill this in only if your beets "
-        "path template uses $genre to file music into folders."
-    )
+    path_select.props(f'prefix="{root}{os.sep}"')
+    path_select.tooltip("Pick the folder to import from your inbox.")
+    return path_select
+
+
+def _render_controls() -> _Controls:
+    """Build the import form."""
+    root = source_root()
+    path = _render_source_folder(root)
+
     genres_input = ui.input(
         label="Genres", placeholder="Rock; Jazz", autocomplete=suggestions("genres")
     ).classes("w-full")
@@ -280,20 +304,19 @@ def _render_controls() -> _Controls:
     )
     return _Controls(
         root=root,
-        path=path_input,
-        genre=genre_input,
+        path=path,
         genres=genres_input,
         autotag=autotag_checkbox,
     )
 
 
 def _resolve_path(controls: _Controls) -> Path:
-    """Full path to import from the (root-relative) source input.
+    """Full path to import from the source control.
 
-    When a root is set the input holds only the part inside it (the prefix hides
-    the root), so join the two; without a root the input is an absolute path.
+    With a root, the control holds the folder picked from inside it (the prefix
+    shows the root), so join the two; without one, the input is an absolute path.
     """
-    value = controls.path.value.strip()
+    value = (controls.path.value or "").strip()
     if controls.root is not None:
         return controls.root / value
     return Path(value)
@@ -310,7 +333,6 @@ def _start(controls: _Controls, status: ui.label) -> None:
             library(),
             [path],
             autotag=controls.autotag.value,
-            genre=controls.genre.value,
             genres=controls.genres.value,
         )
         status.set_text("Import running...")
@@ -328,7 +350,8 @@ def import_view() -> None:
 
     controls = _render_controls()
     status = ui.label("No active import session.")
+    counts = ui.label("").classes("text-caption")
     task_container = ui.column().classes("w-full")
 
     ui.button("Start import", on_click=lambda: _start(controls, status))
-    _start_poll(controls, status, task_container)
+    _start_poll(controls, status, counts, task_container)

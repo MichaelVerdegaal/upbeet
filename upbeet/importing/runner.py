@@ -47,7 +47,6 @@ def start_import(
     paths: list[Path],
     *,
     autotag: bool = False,
-    genre: str = "",
     genres: str = "",
 ) -> UpbeetImportSession:
     """Start a new import session in a background thread.
@@ -56,7 +55,6 @@ def start_import(
         lib: Bootstrapped beets Library.
         paths: Folders or files to import.
         autotag: Look up candidates via autotaggers.
-        genre: Flexible attribute value to set on imported items.
         genres: Multi-valued genres to set on imported items.
 
     Returns:
@@ -68,10 +66,9 @@ def start_import(
             raise RuntimeError("An import session is already running.")
 
         logger.info(
-            "Starting import: paths={}, autotag={}, genre={!r}, genres={!r}",
+            "Starting import: paths={}, autotag={}, genres={!r}",
             [str(p) for p in paths],
             autotag,
-            genre,
             genres,
         )
 
@@ -81,8 +78,6 @@ def start_import(
         _current = session
 
         set_fields: dict[str, str] = {}
-        if genre:
-            set_fields["genre"] = genre
         if genres:
             set_fields["genres"] = genres
 

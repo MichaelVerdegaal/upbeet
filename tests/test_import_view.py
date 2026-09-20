@@ -17,17 +17,20 @@ from typing import Any
 import pytest
 from beets import importer
 from beets.library import Item
+from nicegui import ui
 from nicegui.testing import User
 
 from upbeet.ui import import_view
 
 
 class _StubSession:
-    """Only the two queues the poll loop and the choice buttons touch."""
+    """Only the queues and counters the poll loop and choice buttons touch."""
 
     def __init__(self) -> None:
         self.to_ui: queue.Queue[Any] = queue.Queue()
         self.from_ui: queue.Queue[Any] = queue.Queue()
+        self.total = 0
+        self.tagged = 0
 
 
 def _stub_task(artist: str, title: str) -> SimpleNamespace:
@@ -79,6 +82,42 @@ async def test_edit_fields_mutates_item_and_imports_asis(
 
     assert session.from_ui.get(timeout=1) is importer.Action.ASIS
     assert task.item.title == "untitled - live"
+
+
+async def test_edit_only_needs_artists_and_derives_display_name(
+    temp_library: Path,
+    user: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _StubSession()
+    monkeypatch.setattr(import_view, "current_session", lambda: session)
+    task = _stub_task("P Money", "Gunfingers")
+    session.to_ui.put(task)
+
+    await user.open("/")
+    await user.should_see("Import with edits", retries=50)
+
+    user.find(kind=ui.input, content="Artists").type("P Money; JME; Wiley")
+    user.find("Import with edits").click()
+
+    assert session.from_ui.get(timeout=1) is importer.Action.ASIS
+    assert task.item["artists"] == ["P Money", "JME", "Wiley"]
+    assert task.item["artist"] == "P Money & JME & Wiley"
+
+
+async def test_counts_show_tagged_and_remaining(
+    temp_library: Path,
+    user: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _StubSession()
+    session.total = 5
+    session.tagged = 2
+    monkeypatch.setattr(import_view, "current_session", lambda: session)
+
+    await user.open("/")
+    await user.should_see("Tagged this session: 2", retries=50)
+    await user.should_see("Remaining: 3")
 
 
 async def test_completion_reports_finished(
