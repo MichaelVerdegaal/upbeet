@@ -1,8 +1,8 @@
 """Tests for UpbeetImportSession against a real beets library.
 
-These create a self-contained beets library, import a generated audio file with
-``choose_item`` answered from a second thread, and query the same ``Library``
-while the session runs.
+These create a self-contained beets library, import generated audio files with
+every prompt answered from a second thread, and query the same ``Library`` while
+the session runs.
 """
 
 from __future__ import annotations
@@ -11,19 +11,42 @@ import queue
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 from beets import importer, plugins
 from beets.library import Library
 
+from upbeet.importing.messages import (
+    ABORT,
+    ChoicePrompt,
+    Decision,
+    DuplicatePrompt,
+    Finished,
+)
 from upbeet.importing.overrides import import_config
-from upbeet.importing.session import UpbeetImportSession
+from upbeet.importing.session import UpbeetImportSession, _count_audio_files
 
-from .helpers import bootstrap_temp_library, make_silent_mp3, needs_ffmpeg
+from .helpers import (
+    bootstrap_temp_library,
+    make_silent_mp3,
+    make_tagged_mp3,
+    needs_ffmpeg,
+)
+
+_PLUGINS = """\
+plugins:
+  - musicbrainz
+  - chroma
+  - fromfilename
+  - scrub
+
+chroma:
+  auto: no
+"""
 
 
-def _bootstrap_temp(tmp: Path) -> tuple[Library, Path]:
+def _bootstrap_temp(tmp: Path, plugin_config: str = _PLUGINS) -> tuple[Library, Path]:
     """Bootstrap a library under ``tmp``, returning it and the inbox directory."""
     config = f"""\
 directory: {(tmp / "library").as_posix()}
@@ -35,36 +58,44 @@ import:
   singletons: yes
   autotag: no
 
-plugins:
-  - musicbrainz
-  - chroma
-  - fromfilename
-  - scrub
-
-chroma:
-  auto: no
-"""
+{plugin_config}"""
     return bootstrap_temp_library(tmp / "config", config), tmp / "_inbox"
 
 
-def _run_session_with_choices(session: UpbeetImportSession, choice: Any) -> None:
-    """Run the session, answering every prompt until it reports completion."""
+def _run_session(
+    session: UpbeetImportSession,
+    answer: Callable[[ChoicePrompt], Decision],
+    *,
+    singletons: bool = True,
+    autotag: bool = False,
+) -> list[object]:
+    """Run the session, answering every prompt until it reports completion.
 
-    def choice_thread() -> None:
+    Returns every message the session put on ``to_ui``, in order.
+    """
+    seen: list[object] = []
+
+    def answering_thread() -> None:
         while True:
-            task = session.to_ui.get()
-            if task is None:
+            message = session.to_ui.get()
+            seen.append(message)
+            if isinstance(message, Finished):
                 return
-            if isinstance(task, tuple):
-                session.from_ui.put(importer.DuplicateAction.SKIP)
-            else:
-                session.from_ui.put(choice)
+            if isinstance(message, DuplicatePrompt):
+                session.from_ui.put(Decision(importer.DuplicateAction.SKIP))
+            elif isinstance(message, ChoicePrompt):
+                session.from_ui.put(answer(message))
 
-    thread = threading.Thread(target=choice_thread, daemon=True)
+    thread = threading.Thread(target=answering_thread, daemon=True)
     thread.start()
-    with import_config(singletons=True, autotag=False):
+    with import_config(singletons=singletons, autotag=autotag):
         session.run()
     thread.join(timeout=2)
+    return seen
+
+
+def _asis(_: ChoicePrompt) -> Decision:
+    return Decision(importer.Action.ASIS)
 
 
 def test_bootstrap_loads_plugins(tmp_path: Path) -> None:
@@ -98,7 +129,7 @@ def test_stubbed_import_as_is(tmp_path: Path) -> None:
 
     query = threading.Thread(target=query_thread, daemon=True)
     query.start()
-    _run_session_with_choices(session, importer.Action.ASIS)
+    _run_session(session, _asis)
     query.join(timeout=2)
 
     assert len(list(lib.items(""))) == 1
@@ -107,7 +138,116 @@ def test_stubbed_import_as_is(tmp_path: Path) -> None:
     assert len(list((tmp_path / "library").rglob("*.mp3"))) == 1
 
 
-if __name__ == "__main__":
-    import pytest
+@needs_ffmpeg
+def test_genres_follow_the_field_at_each_answer(tmp_path: Path) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    for title in ("One", "Two", "Three"):
+        make_tagged_mp3(inbox_dir / f"{title}.mp3", artist="Artist", title=title)
 
-    pytest.main([__file__, "-v"])
+    genres_by_title = {"One": "Rock", "Two": "Jazz", "Three": "Techno"}
+
+    def answer(prompt: ChoicePrompt) -> Decision:
+        title = prompt.task.item.title
+        return Decision(importer.Action.ASIS, genres_by_title[title])
+
+    session = UpbeetImportSession(
+        lib, [inbox_dir], queue.Queue(), queue.Queue(), genres="Initial"
+    )
+    _run_session(session, answer, autotag=True)
+
+    imported = {item.title: item.genres for item in lib.items("")}
+    assert imported == {"One": ["Rock"], "Two": ["Jazz"], "Three": ["Techno"]}
+    assert session.tagged == 3
+
+
+@needs_ffmpeg
+def test_album_import_asks_once_per_folder(tmp_path: Path) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    album_dir = inbox_dir / "Brighter Days"
+    for number, title in enumerate(("Sunshine", "Rain"), start=1):
+        make_tagged_mp3(
+            album_dir / f"{number} {title}.mp3",
+            artist="Alice",
+            title=title,
+            album="Brighter Days",
+        )
+
+    session = UpbeetImportSession(lib, [inbox_dir], queue.Queue(), queue.Queue())
+    assert session.total == 2
+    seen = _run_session(session, _asis, singletons=False, autotag=True)
+
+    prompts = [m for m in seen if isinstance(m, ChoicePrompt)]
+    assert len(prompts) == 1
+    assert not isinstance(prompts[0].task, importer.SingletonImportTask)
+    assert len(prompts[0].task.items) == 2
+
+    assert sorted(item.title for item in lib.items("")) == ["Rain", "Sunshine"]
+    assert [album.album for album in lib.albums()] == ["Brighter Days"]
+    assert session.tagged == 2
+
+
+@needs_ffmpeg
+def test_album_as_tracks_asks_about_each_file(tmp_path: Path) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    for title in ("Sunshine", "Rain"):
+        make_tagged_mp3(
+            inbox_dir / "Mixed bag" / f"{title}.mp3", artist="Alice", title=title
+        )
+
+    def answer(prompt: ChoicePrompt) -> Decision:
+        if isinstance(prompt.task, importer.SingletonImportTask):
+            return Decision(importer.Action.ASIS)
+        return Decision(importer.Action.TRACKS)
+
+    session = UpbeetImportSession(lib, [inbox_dir], queue.Queue(), queue.Queue())
+    seen = _run_session(session, answer, singletons=False, autotag=True)
+
+    prompts = [m for m in seen if isinstance(m, ChoicePrompt)]
+    assert len(prompts) == 3  # the folder once, then each file
+    assert len(list(lib.items(""))) == 2
+    # The folder's answer hands its files over without counting them, and each
+    # file then counts itself, so none is counted twice.
+    assert session.tagged == 2
+
+
+@needs_ffmpeg
+def test_abort_unwinds_the_session_and_reports_finished(tmp_path: Path) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    make_tagged_mp3(inbox_dir / "One.mp3", artist="Artist", title="One")
+
+    session = UpbeetImportSession(lib, [inbox_dir], queue.Queue(), queue.Queue())
+    messages: list[object] = []
+
+    def abort_on_first_prompt() -> None:
+        while True:
+            message = session.to_ui.get()
+            messages.append(message)
+            if isinstance(message, ChoicePrompt):
+                session.from_ui.put(ABORT)
+            if isinstance(message, Finished):
+                return
+
+    thread = threading.Thread(target=abort_on_first_prompt, daemon=True)
+    thread.start()
+    with import_config(singletons=True, autotag=True):
+        session.run()
+    thread.join(timeout=2)
+
+    assert isinstance(messages[-1], Finished)
+    assert list(lib.items("")) == []
+    assert (inbox_dir / "One.mp3").exists()
+
+
+@needs_ffmpeg
+def test_count_uses_beets_ignore_rules(tmp_path: Path) -> None:
+    _bootstrap_temp(tmp_path, "plugins: []\n")
+    folder = tmp_path / "inbox"
+    make_silent_mp3(folder / "kept.mp3")
+    make_silent_mp3(folder / "deeper" / "also kept.mp3")
+    # beets' default ``ignore`` skips dotfiles; the counter has to as well.
+    make_silent_mp3(folder / ".hidden.mp3")
+    (folder / "notes.txt").write_text("not music", encoding="utf-8")
+
+    assert _count_audio_files([folder]) == 2
+    assert _count_audio_files([folder / "kept.mp3"]) == 1
+    assert _count_audio_files([tmp_path / "absent"]) == 0

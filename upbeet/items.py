@@ -7,17 +7,13 @@ rather than hardcoding beets' delimiter in a view.
 
 from __future__ import annotations
 
-from beets.library import Item
-
-from .bootstrap import library
+from beets.library import Item, Library
 
 # The fields the table shows and the editor edits, in display order.
 ROW_FIELDS = (
     "id",
     "title",
-    "artist",
     "artists",
-    "albumartist",
     "albumartists",
     "album",
     "year",
@@ -26,6 +22,11 @@ ROW_FIELDS = (
 
 EDITABLE_FIELDS = tuple(field for field in ROW_FIELDS if field != "id")
 
+# The verbatim display names beets writes next to the multi-valued fields. The
+# editors keep them out of the way: they follow from ``artists`` and
+# ``albumartists`` unless the user sets them on purpose.
+DISPLAY_NAME_FIELDS = ("artist", "albumartist")
+
 # Built-in multi-valued (DelimitedString) fields. beets owns their delimiter,
 # so Upbeet formats and splits through the field itself rather than hardcoding a
 # separator. Singular ``artist``/``albumartist`` are the display names beets
@@ -33,10 +34,15 @@ EDITABLE_FIELDS = tuple(field for field in ROW_FIELDS if field != "id")
 # artist separately.
 MULTI_FIELDS = ("artists", "albumartists", "genres")
 
+# Each plural name field and the display name derived from it. " & " reads as the
+# natural display join ("P Money & JME & Wiley").
+DERIVED_SINGULARS = {"artists": "artist", "albumartists": "albumartist"}
+
 # Labels for the fields whose capitalized name reads badly.
 _LABELS = {
     "id": "ID",
-    "albumartist": "Album artist",
+    "artist": "Display artist",
+    "albumartist": "Display album artist",
     "albumartists": "Album artists",
 }
 
@@ -68,40 +74,53 @@ def field_text(item: Item, field: str) -> str:
     """Render a field the way the editor input shows it.
 
     Multi-valued fields hand back a list, so formatting them here keeps the
-    input, the table, and the change comparison in agreement.
+    input, the table, and the change comparison in agreement. A name field that
+    only has its display name (a file with no ``ARTISTS`` tag) shows that name
+    instead of an empty cell.
     """
     value = item.get(field)
     if field in MULTI_FIELDS:
-        return format_multi(field, value)
+        text = format_multi(field, value)
+        singular = DERIVED_SINGULARS.get(field)
+        if not text and singular is not None:
+            return str(item.get(singular) or "")
+        return text
     return str(value) if value else ""
 
 
-# The import editor shows only the multi-valued name field; the verbatim
-# singular is derived from it so the user fills each artist in once. " & " reads
-# as the natural display join ("P Money & JME & Wiley").
-DERIVED_SINGULARS = {"artists": "artist", "albumartists": "albumartist"}
+def apply_edits(item: Item, values: dict[str, str]) -> None:
+    """Write editor values onto ``item``, deriving the display names.
 
-
-def apply_track_edits(item: Item, values: dict[str, str]) -> None:
-    """Write import-editor values onto ``item``, deriving singular name fields.
-
-    Only fields whose value differs from the item's current text are written, so
-    an untouched field keeps whatever the file already carries. Writing a
-    non-empty ``artists``/``albumartists`` also sets its singular display
-    counterpart (``artist``/``albumartist``) by joining the parsed values with
-    ' & '; a cleared multi-field leaves the singular alone rather than wiping it.
+    Both editors go through here, so a track is edited the same way wherever it
+    is opened. Only fields whose value differs from the item's current text are
+    written, so an untouched field keeps whatever the file already carries.
+    Writing a non-empty ``artists``/``albumartists`` also sets its display name
+    (``artist``/``albumartist``) by joining the parsed values with ' & '; a
+    cleared multi-field leaves the display name alone rather than wiping it. A
+    display name set in ``values`` wins over the derived one.
 
     Args:
-        item: The task item being imported, mutated in place.
+        item: The item to change, mutated in place.
         values: Field name to raw input text, as shown in the editor.
     """
-    for field, value in values.items():
-        if value == field_text(item, field):
+    # Compare everything against the item as it was handed over: deriving a
+    # display name must not make the form's old, unchanged copy of it look
+    # edited.
+    changed = {
+        field: value
+        for field, value in values.items()
+        if value != field_text(item, field)
+    }
+    for field, value in changed.items():
+        if field in DISPLAY_NAME_FIELDS:
             continue
         item[field] = value
         singular = DERIVED_SINGULARS.get(field)
         if singular is not None and value.strip():
             item[singular] = " & ".join(split_multi(field, value))
+    for field in DISPLAY_NAME_FIELDS:
+        if field in changed:
+            item[field] = changed[field]
 
 
 def item_to_row(item: Item) -> dict[str, object]:
@@ -119,9 +138,9 @@ def item_to_row(item: Item) -> dict[str, object]:
     return row
 
 
-def query_rows(query: str) -> list[dict[str, object]]:
+def query_rows(lib: Library, query: str) -> list[dict[str, object]]:
     """Run a beets query and return its items as table rows."""
-    return [item_to_row(item) for item in library().items(query)]
+    return [item_to_row(item) for item in lib.items(query)]
 
 
 def filter_rows(
@@ -147,7 +166,7 @@ def filter_rows(
     return rows
 
 
-def save_item(item_id: int, changes: dict[str, str]) -> None:
+def save_item(lib: Library, item_id: int, changes: dict[str, str]) -> None:
     """Apply changes to one item, then write, move, and store it.
 
     Matches ``beet modify``, which calls ``try_sync`` the same way: tags are
@@ -160,18 +179,16 @@ def save_item(item_id: int, changes: dict[str, str]) -> None:
         FileOperationError: If the tags could not be written. The file is left
             where it is and the database is not touched.
     """
-    lib = library()
     item = lib.get_item(item_id)
     if item is None:
         raise ValueError(f"Item {item_id} not found")
     with lib.transaction():
-        for field, value in changes.items():
-            item[field] = value
+        apply_edits(item, changes)
         item.write()
         item.try_sync(write=False, move=True)
 
 
-def set_genres(ids: list[int], genres: str) -> tuple[int, int]:
+def set_genres(lib: Library, ids: list[int], genres: str) -> tuple[int, int]:
     """Set ``genres`` on exactly the given items, in one transaction.
 
     Takes explicit ids rather than a query so it acts on the rows currently in
@@ -181,7 +198,6 @@ def set_genres(ids: list[int], genres: str) -> tuple[int, int]:
         The number of items updated, and how many of those had their tags
         written to the file unsuccessfully.
     """
-    lib = library()
     count = 0
     write_failures = 0
     with lib.transaction():

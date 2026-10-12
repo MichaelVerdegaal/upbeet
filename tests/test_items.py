@@ -8,32 +8,63 @@ from pathlib import Path
 from beets.library import Item, Library
 
 from upbeet.items import (
-    apply_track_edits,
+    apply_edits,
+    field_text,
     filter_rows,
     query_rows,
     save_item,
     set_genres,
 )
-from upbeet.suggestions import invalidate_suggestions, suggestions
+from upbeet.suggestions import Suggestions
 
 from .helpers import bootstrap_temp_library, make_silent_mp3, needs_ffmpeg
 
 
-def test_apply_track_edits_derives_singular_artist() -> None:
+def test_apply_edits_derives_display_artist() -> None:
     item = Item(artist="P Money", title="Gunfingers")
-    apply_track_edits(item, {"artists": "P Money; JME; Wiley", "title": "Gunfingers"})
+    apply_edits(item, {"artists": "P Money; JME; Wiley", "title": "Gunfingers"})
 
     assert item["artists"] == ["P Money", "JME", "Wiley"]
     assert item["artist"] == "P Money & JME & Wiley"
 
 
-def test_apply_track_edits_keeps_singular_when_multi_untouched() -> None:
+def test_apply_edits_keeps_display_artist_when_multi_cleared() -> None:
     # A blank Artists field must not wipe an artist the file already carries.
     item = Item(artist="P Money", title="Gunfingers")
-    apply_track_edits(item, {"artists": "", "title": "Gunfingers (live)"})
+    apply_edits(item, {"artists": "", "title": "Gunfingers (live)"})
 
     assert item["artist"] == "P Money"
     assert item["title"] == "Gunfingers (live)"
+
+
+def test_apply_edits_explicit_display_name_wins() -> None:
+    item = Item(artist="Alice", title="Sunshine")
+    apply_edits(
+        item,
+        {"artists": "Alice; Bob", "artist": "Alice feat. Bob", "title": "Sunshine"},
+    )
+
+    assert item["artists"] == ["Alice", "Bob"]
+    assert item["artist"] == "Alice feat. Bob"
+
+
+def test_apply_edits_ignores_unchanged_display_name() -> None:
+    # The form hands back the display name it was filled with. That is not an
+    # edit, so it must not undo the one derived from the artists just changed.
+    item = Item(artist="Alice", title="Sunshine")
+    apply_edits(item, {"artists": "Alice; Bob", "artist": "Alice", "title": "Sunshine"})
+
+    assert item["artist"] == "Alice & Bob"
+
+
+def test_field_text_falls_back_to_display_name() -> None:
+    # A file with no ARTISTS tag still shows its artist rather than a blank cell.
+    item = Item(artist="Alice", albumartist="Bob")
+    assert field_text(item, "artists") == "Alice"
+    assert field_text(item, "albumartists") == "Bob"
+
+    item["artists"] = ["Alice", "Carol"]
+    assert field_text(item, "artists") == "Alice; Carol"
 
 
 def _bootstrap_temp(tmp: Path) -> tuple[Library, Path]:
@@ -89,7 +120,7 @@ def test_row_keeps_id_and_year_numeric(tmp_path: Path) -> None:
     lib, _ = _bootstrap_temp(tmp_path)
     Item(db=lib, title="Sunshine", artist="Alice", year=2024, genres="Techno").add()
 
-    row = query_rows("")[0]
+    row = query_rows(lib, "")[0]
     assert isinstance(row["id"], int)
     assert row["year"] == 2024
     assert row["genres"] == "Techno"
@@ -111,12 +142,12 @@ def test_query_and_edit_existing_item(tmp_path: Path) -> None:
     item.genres = "Rock"
     lib.add(item)
 
-    rows = query_rows("")
+    rows = query_rows(lib, "")
     assert len(rows) == 1
     assert rows[0]["title"] == "Old Title"
 
-    save_item(int(item.id), {"title": "New Title"})
-    rows = query_rows("")
+    save_item(lib, int(item.id), {"title": "New Title"})
+    rows = query_rows(lib, "")
     assert rows[0]["title"] == "New Title"
 
     # The path template uses $title, so beets relocates the file.
@@ -139,12 +170,12 @@ def testset_genres(tmp_path: Path) -> None:
         ).add()
 
     ids = [int(item.id) for item in lib.items("")]
-    count, write_failures = set_genres(ids, "Hip-Hop; Spanish Hip-Hop")
+    count, write_failures = set_genres(lib, ids, "Hip-Hop; Spanish Hip-Hop")
     assert count == 2
     # These fixtures have no backing files, so every tag write fails.
     assert write_failures == 2
 
-    rows = query_rows("")
+    rows = query_rows(lib, "")
     assert {row["genres"] for row in rows} == {"Hip-Hop; Spanish Hip-Hop"}
 
 
@@ -157,10 +188,10 @@ def test_set_genres_targets_only_given_ids(tmp_path: Path) -> None:
     changed = Item(db=lib, title="Change", artist="B", album="Y", genres="Rock")
     changed.add()
 
-    count, _ = set_genres([int(changed.id)], "Jazz")
+    count, _ = set_genres(lib, [int(changed.id)], "Jazz")
     assert count == 1
 
-    by_title = {row["title"]: row["genres"] for row in query_rows("")}
+    by_title = {row["title"]: row["genres"] for row in query_rows(lib, "")}
     assert by_title == {"Keep": "Rock", "Change": "Jazz"}
 
 
@@ -177,14 +208,27 @@ def test_albumartist_edit_and_suggestions(tmp_path: Path) -> None:
         year=2024,
     ).add()
 
-    rows = query_rows("")
-    assert rows[0]["albumartist"] == "Let It Roll"
+    rows = query_rows(lib, "")
+    assert rows[0]["albumartists"] == "Let It Roll"
 
-    # Suggestions read straight from the library, so the values just added
-    # show up once the cache is rebuilt.
-    invalidate_suggestions()
-    assert suggestions("album") == ["Let It Roll 2024"]
-    assert suggestions("albumartist") == ["Let It Roll"]
+    suggestions = Suggestions(lib)
+    assert suggestions.get("album") == ["Let It Roll 2024"]
+    assert suggestions.get("albumartist") == ["Let It Roll"]
+
+
+def test_suggestions_follow_library_changes(tmp_path: Path) -> None:
+    lib, _ = _bootstrap_temp(tmp_path)
+    suggestions = Suggestions(lib)
+    assert suggestions.get("genres") == []
+
+    # Nothing tells the cache about this write: it notices the library moved on.
+    Item(db=lib, title="Sunshine", artist="Alice", genres="Techno; House").add()
+    assert suggestions.get("genres") == ["House", "Techno"]
+
+    item = lib.items("").get()
+    item["genres"] = "Ambient"
+    item.store()
+    assert suggestions.get("genres") == ["Ambient"]
 
 
 @needs_ffmpeg
@@ -207,6 +251,7 @@ def test_multi_valued_artists_written_to_file(tmp_path: Path) -> None:
     # Editing the plural fields with beets' "; " delimiter, exactly as the
     # editor hands them over: a single joined string per field.
     save_item(
+        lib,
         int(item.id),
         {
             "artist": "Alice feat. Bob",
@@ -215,8 +260,7 @@ def test_multi_valued_artists_written_to_file(tmp_path: Path) -> None:
         },
     )
 
-    rows = query_rows("")
-    assert rows[0]["artist"] == "Alice feat. Bob"
+    rows = query_rows(lib, "")
     assert rows[0]["artists"] == "Alice; Bob"
     assert rows[0]["albumartists"] == "Alice; Bob"
 
@@ -227,6 +271,6 @@ def test_multi_valued_artists_written_to_file(tmp_path: Path) -> None:
     assert written.artists == ["Alice", "Bob"]
     assert written.albumartists == ["Alice", "Bob"]
 
-    invalidate_suggestions()
-    assert suggestions("artists") == ["Alice", "Bob"]
-    assert suggestions("albumartists") == ["Alice", "Bob"]
+    suggestions = Suggestions(lib)
+    assert suggestions.get("artists") == ["Alice", "Bob"]
+    assert suggestions.get("albumartists") == ["Alice", "Bob"]

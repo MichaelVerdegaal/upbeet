@@ -1,10 +1,14 @@
-"""Snapshot and restore beets import config between sessions."""
+"""Snapshot and restore beets import config between sessions.
+
+beets' importer reads ``config["import"]`` globally while it runs, so there is no
+per-session config to hand it. This is the one place that writes those values,
+and only the importer thread calls it (see ``ImportRunner``).
+"""
 
 from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any
 
 import beets
 
@@ -16,16 +20,17 @@ def import_config(
     *,
     singletons: bool = True,
     autotag: bool = False,
-    set_fields: dict[str, Any] | None = None,
     copy: bool = False,
     move: bool = True,
 ) -> Generator[None]:
     """Temporarily override the ``config["import"]`` values for one session.
 
+    ``set_fields`` is snapshotted and cleared too: the session writes the
+    current Genres into it as the user answers, and it must not outlive the run.
+
     Args:
-        singletons: Import files as singletons.
+        singletons: Import files as singletons, not as albums.
         autotag: Look up candidates via autotaggers.
-        set_fields: Fields to set on every imported item.
         copy: Copy imported files into the library.
         move: Move imported files into the library.
     """
@@ -34,7 +39,7 @@ def import_config(
 
     import_cfg["singletons"] = singletons
     import_cfg["autotag"] = autotag
-    import_cfg["set_fields"] = set_fields or {}
+    import_cfg["set_fields"] = {}
     import_cfg["copy"] = copy
     import_cfg["move"] = move
 

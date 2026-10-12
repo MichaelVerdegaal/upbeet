@@ -11,13 +11,17 @@ performer keeps the `artist` slot.
 
 ## The mapping
 
-| field         | holds                   | example                               |
-| ------------- | ----------------------- | ------------------------------------- |
-| `artist`      | performer               | `Ceeya & Nemesis`                     |
-| `albumartist` | presenter               | `Let It Roll`                         |
-| `album`       | presenter plus edition  | `Let It Roll 2024`                    |
-| `title`       | performer plus occasion | `Ceeya & Nemesis at Let It Roll 2024` |
-| `year`        | year of the performance | `2024`                                |
+| field          | holds                   | example                               |
+| -------------- | ----------------------- | ------------------------------------- |
+| `artists`      | performer               | `Ceeya; Nemesis`                      |
+| `albumartists` | presenter               | `Let It Roll`                         |
+| `album`        | presenter plus edition  | `Let It Roll 2024`                    |
+| `title`        | performer plus occasion | `Ceeya & Nemesis at Let It Roll 2024` |
+| `year`         | year of the performance | `2024`                                |
+
+The editor fills in the `artist` and `albumartist` display names from these
+(`Ceeya & Nemesis`, `Let It Roll`). Open **Display names** in the editor only if
+you want to set either by hand.
 
 The title repeats the artist and album on purpose. A set has no track name, so
 the title is the only field carrying the set's own identity, and it is the field
@@ -28,22 +32,22 @@ album there is nothing else in the album view for the repeat to crowd out.
 
 1. Open Upbeet and select the **Library** tab.
 2. Query for the item and click its row to open the editor.
-3. Fill the fields per the mapping above. The **Album artist** and **Album**
+3. Fill the fields per the mapping above. The **Album artists** and **Album**
     inputs autocomplete from the presenters and albums already in your library,
     so a festival you have filed before completes as you type.
 4. Click **Save**.
 
 ## Self-released mixes
 
-When the performer and the presenter are the same person, set `artist` and
-`albumartist` to that person and use `album` as a bucket for their mixes:
+When the performer and the presenter are the same person, set `artists` and
+`albumartists` to that person and use `album` as a bucket for their mixes:
 
 ```
-artist       pisca
-albumartist  pisca
-album        pisca
-title        old d&b / breakcore / other mix to agonize to
-year         2023
+artists       pisca
+albumartists  pisca
+album         pisca
+title         old d&b / breakcore / other mix to agonize to
+year          2023
 ```
 
 ## Choosing the album

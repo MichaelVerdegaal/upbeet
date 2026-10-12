@@ -15,12 +15,20 @@ specification, non-goals, and milestone plan.
 ## Layout
 
 - `upbeet/bootstrap.py` - beets process-global bootstrap.
+- `upbeet/services.py` - `Services`: the library, the import runner and the
+    suggestions, built once in `ui/main.py` and passed to every view.
 - `upbeet/items.py` - library item reads, writes, and the field table the views
-    render.
+    render. Every function takes the `Library` it works on.
+- `upbeet/browser.py` - the library table's query, sort, page and cursor state,
+    with no NiceGUI in it.
 - `upbeet/suggestions.py`, `upbeet/folders.py` - input suggestions, from the
-    library and from disk.
-- `upbeet/importing/` - ImportSession subclass, queue bridge, lifecycle, config overrides.
-- `upbeet/ui/` - NiceGUI views and entry point.
+    library and from disk. The library ones follow `Library.revision`, so
+    nothing invalidates them by hand.
+- `upbeet/importing/` - ImportSession subclass, the `ToUi`/`FromUi` message
+    dataclasses (`messages.py`), the one-session runner, config overrides.
+- `upbeet/ui/` - NiceGUI views and entry point. `library_view.py` and
+    `import_view.py` each hold a panel class that owns the page's state;
+    `import_prompt.py` renders the prompts the importer waits on.
 - `tests/` - Unit tests.
 - `docs/` - Documentation.
 
@@ -47,9 +55,15 @@ docker build -t upbeet .
 ## Testing the UI
 
 UI tests run the real page in-process with nicegui's test client, no browser and
-no server: `ui.run(root=build_ui)` under `nicegui.testing`. See
-`tests/conftest.py` for the `user` and `temp_library` fixtures and
-`tests/test_import_view.py` for the interactive-import poll loop.
+no server: `ui.run(root=lambda: build_ui(services))` under `nicegui.testing`. See
+`tests/conftest.py` for the `user` and `temp_library` fixtures (`temp_library` is
+the `Services` around a throwaway library) and `tests/test_import_view.py` for
+the interactive-import poll loop.
+
+The client has no Vue, so a table's `rowClick` and `request` events do not fire
+by themselves and table rows are not text on the page. Read the rows from the
+`ui.table` element and use `fire` in `tests/helpers.py` to deliver the event the
+browser would send.
 
 Drive the UI this way, not with a real browser. This project runs in a web
 sandbox that kills spawned Chromium/server processes, so Playwright-style tests

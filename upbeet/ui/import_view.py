@@ -4,175 +4,31 @@ from __future__ import annotations
 
 import os
 import queue
-from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-from beets import importer
-from beets.autotag import Distance, TrackMatch
 from loguru import logger
 from nicegui import ui
 
-from ..bootstrap import library
 from ..folders import folder_suggestions, source_root
-from ..importing.runner import current_session, start_import
-from ..importing.session import ABORT, UpbeetImportSession
-from ..items import apply_track_edits
-from ..suggestions import invalidate_suggestions, suggestions
-from .item_editor import build_field_inputs
+from ..importing.messages import (
+    Abort,
+    ChoicePrompt,
+    Decision,
+    DuplicatePrompt,
+    Failed,
+    Finished,
+)
+from ..importing.session import UpbeetImportSession
+from ..services import Services
+from .import_prompt import (
+    Choice,
+    render_choice_prompt,
+    render_duplicate_prompt,
+)
 
 _POLL_INTERVAL = 0.1
 
-# The import editor shows only the multi-valued artist fields; their singular
-# display counterparts are derived on import (see ``apply_track_edits``), so the
-# user tags each track once.
-_IMPORT_EDIT_FIELDS = ("title", "artists", "albumartists", "album", "year", "genres")
-
-# ASK is the "prompt the user" default, not a resolution: beets has no handler
-# for it, so choosing it would silently mean "keep all". Its own CLI drops it
-# the same way, via DuplicateAction.strict_options().
-_DUPLICATE_ACTIONS = tuple(
-    action
-    for action in importer.DuplicateAction
-    if action is not importer.DuplicateAction.ASK
-)
-
-
-@dataclass(frozen=True)
-class _Controls:
-    """The import form's inputs, which travel together.
-
-    ``root`` is the folder the source input is anchored at, kept alongside the
-    widgets because the folder options are rebuilt from it. ``path`` is a
-    dropdown of the folders inside ``root`` when there is one, or a plain input
-    for an absolute path when there is not.
-    """
-
-    root: Path | None
-    path: ui.select | ui.input
-    genres: ui.input
-    autotag: ui.checkbox
-
-    def refresh_suggestions(self) -> None:
-        """Refresh the inputs once an import has added items.
-
-        The genre cache is library-derived and now holds the new values; the
-        imported folders have moved out of the inbox, so the source folder list
-        is rebuilt from disk too.
-        """
-        invalidate_suggestions()
-        self.genres.set_autocomplete(suggestions("genres"))
-        folders = folder_suggestions(self.root)
-        if isinstance(self.path, ui.select):
-            self.path.set_options(folders)
-        else:
-            self.path.set_autocomplete(folders)
-
-
-def _format_distance(distance: Distance) -> str:
-    penalties = "; ".join(f"{key}: {value:.2f}" for key, value in distance.items())
-    return penalties or "No penalties"
-
-
-def _render_candidate(
-    candidate: TrackMatch,
-    index: int,
-    on_choice: Callable[[TrackMatch], None],
-) -> None:
-    info = candidate.info
-    with ui.card().classes("w-full"):
-        ui.label(f"Candidate {index + 1}: {info.artist} - {info.title}").classes(
-            "text-subtitle1"
-        )
-        ui.label(f"Album: {info.album or ''}")
-        ui.label(f"Distance: {candidate.distance.distance:.3f}")
-        ui.label(_format_distance(candidate.distance)).classes("text-caption")
-        ui.button("Apply", on_click=lambda: on_choice(candidate))
-
-
-def _render_task(
-    task: importer.SingletonImportTask,
-    session: UpbeetImportSession,
-    container: ui.element,
-) -> None:
-    container.clear()
-    with container:
-        item = task.item
-        ui.label("Current file").classes("text-h6")
-        ui.label(f"{item.artist} - {item.title}")
-        ui.label(f"Album: {item.album or ''}").classes("text-caption")
-
-        # A TrackMatch, an importer.Action, or the ABORT sentinel.
-        def choose(value: Any) -> None:
-            logger.info("Import choice sent from UI: {}", value)
-            session.from_ui.put(value)
-            container.clear()
-
-        ui.label("Candidates").classes("text-h6")
-        if task.candidates:
-            for index, candidate in enumerate(task.candidates):
-                _render_candidate(candidate, index, choose)
-        else:
-            ui.label("No candidates")
-
-        # Editing the fields yourself, then importing as-is, is the way out when
-        # autotag has nothing to offer. Open by default in that case, since the
-        # only other options are import-untouched or skip-and-fix-later. The
-        # worker is parked on from_ui, so mutating task.item here is safe: the
-        # queue hand-off publishes the edits before choose_item reads them back.
-        with ui.expansion(
-            "Edit fields", icon="edit", value=not task.candidates
-        ).classes("w-full"):
-            ui.label(
-                "Set the tags yourself, then import with your values. The display "
-                "artist is filled in from Artists."
-            ).classes("text-caption")
-            inputs = build_field_inputs(item, _IMPORT_EDIT_FIELDS)
-
-            def import_with_edits() -> None:
-                apply_track_edits(
-                    item, {field: input_.value for field, input_ in inputs.items()}
-                )
-                choose(importer.Action.ASIS)
-
-            ui.button("Import with edits", on_click=import_with_edits)
-
-        with ui.row().classes("q-gutter-sm"):
-            asis = ui.button(
-                "Import as-is", on_click=lambda: choose(importer.Action.ASIS)
-            )
-            asis.tooltip("Add the file with its current tags, unchanged.")
-            skip = ui.button(
-                "Skip", on_click=lambda: choose(importer.Action.SKIP), color="grey"
-            )
-            skip.tooltip(
-                "Do not import this file. It stays where it is; move on to the "
-                "next one."
-            )
-            abort = ui.button("Abort", on_click=lambda: choose(ABORT), color="negative")
-            abort.tooltip("Stop the whole import session now.")
-
-
-def _render_duplicate(
-    task: importer.SingletonImportTask,
-    session: UpbeetImportSession,
-    container: ui.element,
-) -> None:
-    container.clear()
-    with container:
-        ui.label("Duplicate detected").classes("text-h6")
-        ui.label(f"{task.item.artist} - {task.item.title}")
-
-        # A DuplicateAction or the ABORT sentinel.
-        def choose(action: Any) -> None:
-            logger.info("Import duplicate action sent from UI: {}", action)
-            session.from_ui.put(action)
-            container.clear()
-
-        with ui.row().classes("q-gutter-sm"):
-            for action in _DUPLICATE_ACTIONS:
-                ui.button(action.text, on_click=lambda a=action: choose(a))
+_MODES = {"tracks": "Tracks", "albums": "Albums"}
 
 
 def _format_counts(session: UpbeetImportSession) -> str:
@@ -181,40 +37,167 @@ def _format_counts(session: UpbeetImportSession) -> str:
     return f"Tagged this session: {session.tagged}  ·  Remaining: {remaining}"
 
 
-def _start_poll(
-    controls: _Controls,
-    status: ui.label,
-    counts: ui.label,
-    container: ui.element,
-) -> None:
-    # The runner drops its reference to the session as soon as run() returns,
-    # so hold onto it here until the completion sentinel has been drained.
-    tracked: UpbeetImportSession | None = None
-    failed = False
-    ticks = 0
+class ImportPanel:
+    """The import page: a form, a progress line, and the prompt being answered."""
 
-    def poll() -> None:
-        nonlocal tracked, failed, ticks
+    def __init__(self, services: Services) -> None:
+        self.services = services
+        self.root = source_root()
+        # The runner drops its reference to the session as soon as run()
+        # returns, so the panel holds on to it until the Finished message has
+        # been drained.
+        self.tracked: UpbeetImportSession | None = None
+        self.failed = False
+        self.ticks = 0
+        self._build()
+        ui.timer(interval=_POLL_INTERVAL, callback=self._poll)
 
+    def _build(self) -> None:
+        ui.label("Import").classes("text-h4")
+        ui.label(
+            "Add music from a folder to your library. Only the source folder is "
+            "required."
+        ).classes("text-caption")
+
+        self.path = self._build_source_folder()
+        self.mode = ui.toggle(_MODES, value="tracks")
+        self.mode.tooltip(
+            "Tracks: every file is its own song and gets its own prompt. "
+            "Albums: each folder is one album and gets one prompt."
+        )
+        self.genres = ui.input(
+            label="Genres",
+            placeholder="Rock; Jazz",
+            autocomplete=self.services.suggestions.get("genres"),
+        ).classes("w-full")
+        self.genres.tooltip(
+            "One or more genres separated by '; ', written as tags for downstream "
+            "players (Navidrome, Symfonium) to browse by. You can change it "
+            "during an import; it applies from the next answer."
+        )
+        self.autotag = ui.checkbox("Autotag", value=True)
+        self.autotag.tooltip(
+            "On: look up MusicBrainz/AcoustID matches and confirm each track from a "
+            "diff. Off: import files as-is without changing tags. Fixed for the "
+            "whole import."
+        )
+
+        self.start_button = ui.button("Start import", on_click=self._start)
+        self.status = ui.label("No active import session.")
+        self.counts = ui.label("").classes("text-caption")
+        self.prompt_container = ui.column().classes("w-full")
+
+    def _build_source_folder(self) -> ui.select | ui.input:
+        """Build the source-folder control.
+
+        With an inbox root, a dropdown of the folders inside it: the root shows
+        as a fixed prefix and the value is the folder picked from it. Without a
+        root (a dev run with ``UPBEET_MUSIC_DIR`` unset), a plain input for an
+        absolute path.
+        """
+        if self.root is None:
+            path_input = ui.input(
+                label="Source folder", placeholder="/music/_inbox/my-folder"
+            ).classes("w-full")
+            path_input.tooltip(
+                "Absolute path to the folder to import. Inside Docker it must "
+                "match the host path."
+            )
+            return path_input
+
+        path_select = ui.select(
+            options=folder_suggestions(self.root), label="Source folder"
+        ).classes("w-full")
+        path_select.props(f'prefix="{self.root}{os.sep}"')
+        path_select.tooltip("Pick the folder to import from your inbox.")
+        return path_select
+
+    def _resolve_path(self) -> Path:
+        """Full path to import from the source control.
+
+        With a root, the control holds the folder picked from inside it (the
+        prefix shows the root), so join the two; without one, the input is an
+        absolute path.
+        """
+        value = (self.path.value or "").strip()
+        if self.root is not None:
+            return self.root / value
+        return Path(value)
+
+    def _set_running(self, running: bool) -> None:
+        """Lock the settings that are fixed for a run while one is going.
+
+        Genres stays open: it is read again at every answer.
+        """
+        for control in (self.path, self.mode, self.autotag, self.start_button):
+            control.set_enabled(not running)
+
+    def _refresh_suggestions(self) -> None:
+        """Refresh the inputs once an import has added items.
+
+        The genre list is library-derived and now holds the new values; the
+        imported folders have moved out of the inbox, so the source folder list
+        is rebuilt from disk too.
+        """
+        self.genres.set_autocomplete(self.services.suggestions.get("genres"))
+        folders = folder_suggestions(self.root)
+        if isinstance(self.path, ui.select):
+            self.path.set_options(folders)
+        else:
+            self.path.set_autocomplete(folders)
+
+    def _start(self) -> None:
+        path = self._resolve_path()
+        if not path.exists():
+            logger.warning("Import requested for missing path: {}", path)
+            ui.notify(f"Path does not exist: {path}", type="negative")
+            return
+        try:
+            self.services.imports.start(
+                [path],
+                singletons=self.mode.value == "tracks",
+                autotag=self.autotag.value,
+                genres=self.genres.value or "",
+            )
+        except Exception as exc:  # noqa: BLE001 - surfaced to the browser
+            logger.exception("Failed to start import")
+            ui.notify(f"Failed to start import: {exc}", type="negative")
+            return
+        self.status.set_text("Import running...")
+        self._set_running(True)
+
+    def _answer(self, session: UpbeetImportSession, choice: Choice) -> None:
+        """Send the user's choice to the importer and take the prompt away."""
+        logger.info("Import choice sent from UI: {}", choice)
+        if isinstance(choice, Abort):
+            session.from_ui.put(choice)
+        else:
+            session.from_ui.put(Decision(choice, self.genres.value or ""))
+        self.prompt_container.clear()
+
+    def _poll(self) -> None:
         # If "import running" never turns into a prompt, the first suspect is a
         # dead poll loop. The first-tick line proves it started; the periodic
         # heartbeat (DEBUG) proves it is still ticking, and whether it can see
         # the running session at all.
-        ticks += 1
-        if ticks == 1:
+        self.ticks += 1
+        current = self.services.imports.current
+        if self.ticks == 1:
             logger.info("Import poll loop started")
-        elif ticks % 100 == 0:
+        elif self.ticks % 100 == 0:
             logger.debug(
                 "Import poll alive (tick {}, session={})",
-                ticks,
-                "yes" if current_session() is not None else "no",
+                self.ticks,
+                "yes" if current is not None else "no",
             )
 
-        session = current_session() or tracked
+        session = current or self.tracked
         if session is None:
             return
-        if session is not tracked:
-            tracked, failed = session, False
+        if session is not self.tracked:
+            self.tracked, self.failed = session, False
+            self.status.set_text("Import running...")
+            self._set_running(True)
             logger.info(
                 "Import poll attached to session (to_ui qsize={})",
                 session.to_ui.qsize(),
@@ -222,136 +205,37 @@ def _start_poll(
 
         # Refresh the progress line every tick so it follows the worker's
         # counter without waiting for the next prompt to arrive.
-        counts.set_text(_format_counts(session))
+        self.counts.set_text(_format_counts(session))
 
         try:
             message = session.to_ui.get_nowait()
         except queue.Empty:
             return
 
-        logger.info("Import poll received {} from to_ui", type(message).__name__)
+        logger.info("Import poll received {}", type(message).__name__)
 
-        # The message protocol is the one UpbeetImportSession puts on to_ui:
-        # an exception, the None completion sentinel, a tagged duplicate
-        # prompt, or a task awaiting a choice.
+        def answer(choice: Choice) -> None:
+            self._answer(session, choice)
+
         match message:
-            case Exception():
-                failed = True
-                status.set_text(f"Import failed: {message}")
-                ui.notify(f"Import failed: {message}", type="negative")
-                container.clear()
-            case None:
-                tracked = None
-                controls.refresh_suggestions()
-                if not failed:
-                    status.set_text("Import finished.")
-                container.clear()
-            case ("duplicate", duplicate_task):
-                logger.info("Import poll rendering duplicate prompt")
-                _render_duplicate(duplicate_task, session, container)
-            case task:
-                logger.info(
-                    "Import poll rendering choice for {} - {}",
-                    task.item.artist,
-                    task.item.title,
-                )
-                _render_task(task, session, container)
-
-    ui.timer(interval=_POLL_INTERVAL, callback=poll)
+            case Failed(error=error):
+                self.failed = True
+                self.status.set_text(f"Import failed: {error}")
+                ui.notify(f"Import failed: {error}", type="negative")
+                self.prompt_container.clear()
+            case Finished():
+                self.tracked = None
+                self._set_running(False)
+                self._refresh_suggestions()
+                if not self.failed:
+                    self.status.set_text("Import finished.")
+                self.prompt_container.clear()
+            case DuplicatePrompt(task=task):
+                render_duplicate_prompt(self.prompt_container, task, answer)
+            case ChoicePrompt(task=task):
+                render_choice_prompt(self.prompt_container, self.services, task, answer)
 
 
-def _render_source_folder(root: Path | None) -> ui.select | ui.input:
-    """Build the source-folder control.
-
-    With an inbox root, a dropdown of the folders inside it: the root shows as a
-    fixed prefix and the value is the folder picked from it. Without a root (a
-    dev run with ``UPBEET_MUSIC_DIR`` unset), a plain input for an absolute path.
-    """
-    if root is None:
-        path_input = ui.input(
-            label="Source folder", placeholder="/music/_inbox/my-folder"
-        ).classes("w-full")
-        path_input.tooltip(
-            "Absolute path to the folder to import. Inside Docker it must match "
-            "the host path."
-        )
-        return path_input
-
-    path_select = ui.select(
-        options=folder_suggestions(root), label="Source folder"
-    ).classes("w-full")
-    path_select.props(f'prefix="{root}{os.sep}"')
-    path_select.tooltip("Pick the folder to import from your inbox.")
-    return path_select
-
-
-def _render_controls() -> _Controls:
-    """Build the import form."""
-    root = source_root()
-    path = _render_source_folder(root)
-
-    genres_input = ui.input(
-        label="Genres", placeholder="Rock; Jazz", autocomplete=suggestions("genres")
-    ).classes("w-full")
-    genres_input.tooltip(
-        "One or more genres separated by '; ', written as tags for downstream "
-        "players (Navidrome, Symfonium) to browse by."
-    )
-    autotag_checkbox = ui.checkbox("Autotag", value=True)
-    autotag_checkbox.tooltip(
-        "On: look up MusicBrainz/AcoustID matches and confirm each track from a "
-        "diff. Off: import files as-is without changing tags."
-    )
-    return _Controls(
-        root=root,
-        path=path,
-        genres=genres_input,
-        autotag=autotag_checkbox,
-    )
-
-
-def _resolve_path(controls: _Controls) -> Path:
-    """Full path to import from the source control.
-
-    With a root, the control holds the folder picked from inside it (the prefix
-    shows the root), so join the two; without one, the input is an absolute path.
-    """
-    value = (controls.path.value or "").strip()
-    if controls.root is not None:
-        return controls.root / value
-    return Path(value)
-
-
-def _start(controls: _Controls, status: ui.label) -> None:
-    path = _resolve_path(controls)
-    if not path.exists():
-        logger.warning("Import requested for missing path: {}", path)
-        ui.notify(f"Path does not exist: {path}", type="negative")
-        return
-    try:
-        start_import(
-            library(),
-            [path],
-            autotag=controls.autotag.value,
-            genres=controls.genres.value,
-        )
-        status.set_text("Import running...")
-    except Exception as exc:  # noqa: BLE001 - surfaced to the browser
-        logger.exception("Failed to start import")
-        ui.notify(f"Failed to start import: {exc}", type="negative")
-
-
-def import_view() -> None:
+def import_view(services: Services) -> None:
     """Render the import interface."""
-    ui.label("Import").classes("text-h4")
-    ui.label(
-        "Add music from a folder to your library. Only the source folder is required."
-    ).classes("text-caption")
-
-    controls = _render_controls()
-    status = ui.label("No active import session.")
-    counts = ui.label("").classes("text-caption")
-    task_container = ui.column().classes("w-full")
-
-    ui.button("Start import", on_click=lambda: _start(controls, status))
-    _start_poll(controls, status, counts, task_container)
+    ImportPanel(services)

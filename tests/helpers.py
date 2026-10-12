@@ -8,9 +8,11 @@ import subprocess
 from pathlib import Path
 
 import beets
+import mediafile
 import pytest
 from beets import plugins
 from beets.library import Library
+from nicegui.element import Element
 
 from upbeet import bootstrap as bootstrap_module
 from upbeet.bootstrap import bootstrap
@@ -44,6 +46,16 @@ def make_silent_mp3(path: Path) -> None:
     )
 
 
+def make_tagged_mp3(path: Path, *, artist: str, title: str, album: str = "") -> None:
+    """Write a silent mp3 carrying the given tags."""
+    make_silent_mp3(path)
+    tagged = mediafile.MediaFile(path)
+    tagged.artist = artist
+    tagged.title = title
+    tagged.album = album
+    tagged.save()
+
+
 def bootstrap_temp_library(config_dir: Path, config: str) -> Library:
     """Point beets at ``config`` and bootstrap a library from it.
 
@@ -60,3 +72,17 @@ def bootstrap_temp_library(config_dir: Path, config: str) -> Library:
     plugins._instances.clear()
     bootstrap_module._library = None
     return bootstrap()
+
+
+def fire(element: Element, event_type: str, args: list[object]) -> None:
+    """Deliver a browser event to the handler an element registered for it.
+
+    The test client has no Vue to emit events such as a table's ``rowClick`` or
+    ``request``, so this hands the server side the message the browser would.
+    """
+    listener = next(
+        listener
+        for listener in element._event_listeners.values()
+        if listener.type == event_type
+    )
+    element._handle_event({"listener_id": listener.id, "args": args})
