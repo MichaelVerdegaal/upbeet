@@ -1,8 +1,8 @@
 """What the importer thread and the UI say to each other.
 
 ``ToUi`` goes from the importer thread to the UI's poll loop, ``FromUi`` goes
-back. Both are plain data, so a new kind of message shows up as a new class here
-and as a ``match`` case the type checker can see is missing.
+back. Both are plain data, so a new kind of message is a new class here and a new
+``case`` in the poll loop's ``match``.
 """
 
 from __future__ import annotations

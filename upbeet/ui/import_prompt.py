@@ -43,7 +43,20 @@ def describe_task(task: importer.ImportTask) -> str:
     """A one-line name for what the importer is asking about."""
     if isinstance(task, importer.SingletonImportTask):
         return f"{task.item.artist} - {task.item.title}"
-    return f"{task.cur_artist} - {task.cur_album} ({len(task.items)} tracks)"
+    artist, album = _album_names(task)
+    return f"{artist} - {album} ({len(task.items)} tracks)"
+
+
+def _album_names(task: importer.ImportTask) -> tuple[str, str]:
+    """The artist and album a folder goes by.
+
+    beets fills ``cur_artist`` and ``cur_album`` in when it looks candidates
+    up, which an import without Autotag never does, so fall back to the tags of
+    the first file.
+    """
+    first = task.items[0]
+    artist = task.cur_artist or first.albumartist or first.artist
+    return artist or "", task.cur_album or first.album or ""
 
 
 def _format_distance(distance: Distance) -> str:
@@ -128,7 +141,9 @@ def _render_edit_panel(
             changes = changed_values(inputs, items[0])
             for item in items:
                 apply_edits(item, changes)
-            answer(importer.Action.ASIS)
+            # RETAG is "keep what is there but record these tags": unlike ASIS
+            # it writes the edited tags into the file.
+            answer(importer.Action.RETAG)
 
         ui.button("Import with edits", on_click=import_with_edits)
 
@@ -171,8 +186,13 @@ def render_track_prompt(
                 "Import as-is", on_click=lambda: answer(importer.Action.ASIS)
             )
             asis.props("outline")
-            asis.tooltip("Add the file with its current tags, unchanged.")
-            skip = ui.button("Skip", on_click=lambda: answer(importer.Action.SKIP))
+            asis.tooltip(
+                "Add the file with its current tags. Genres, if filled in, are "
+                "added to them."
+            )
+            skip = ui.button(
+                "Skip", on_click=lambda: answer(importer.Action.SKIP), color="grey"
+            )
             skip.props("flat")
             skip.tooltip(
                 "Do not import this file. It stays where it is; move on to the "
@@ -190,7 +210,8 @@ def render_album_prompt(
     container.clear()
     with container:
         _render_header("Current album", answer)
-        ui.label(f"{task.cur_artist} - {task.cur_album}")
+        artist, album = _album_names(task)
+        ui.label(f"{artist} - {album}")
         ui.label(
             f"{len(task.items)} tracks in {Path(os.fsdecode(task.paths[0])).name}"
         ).classes("text-caption")
@@ -218,7 +239,10 @@ def render_album_prompt(
                 "Import as-is", on_click=lambda: answer(importer.Action.ASIS)
             )
             asis.props("outline")
-            asis.tooltip("Add the folder as one album with its current tags.")
+            asis.tooltip(
+                "Add the folder as one album with its current tags. Genres, if "
+                "filled in, are added to them."
+            )
             tracks = ui.button(
                 "Import as tracks", on_click=lambda: answer(importer.Action.TRACKS)
             )
@@ -227,7 +251,9 @@ def render_album_prompt(
                 "Treat every file in the folder as a single track and ask about "
                 "each one."
             )
-            skip = ui.button("Skip", on_click=lambda: answer(importer.Action.SKIP))
+            skip = ui.button(
+                "Skip", on_click=lambda: answer(importer.Action.SKIP), color="grey"
+            )
             skip.props("flat")
             skip.tooltip(
                 "Do not import this folder. It stays where it is; move on to the "

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import mediafile
 from beets.library import Item, Library
 
 from upbeet.items import (
@@ -45,6 +46,17 @@ def test_apply_edits_explicit_display_name_wins() -> None:
     )
 
     assert item["artists"] == ["Alice", "Bob"]
+    assert item["artist"] == "Alice feat. Bob"
+
+
+def test_apply_edits_keeps_a_hand_set_display_name() -> None:
+    # "Alice feat. Bob" was typed by someone; changing the artists later must
+    # not replace it with "Alice & Bob".
+    item = Item(artist="Alice feat. Bob", title="Sunshine")
+    item["artists"] = ["Alice", "Bob"]
+    apply_edits(item, {"artists": "Alice; Bob; Carol", "title": "Sunshine"})
+
+    assert item["artists"] == ["Alice", "Bob", "Carol"]
     assert item["artist"] == "Alice feat. Bob"
 
 
@@ -233,8 +245,6 @@ def test_suggestions_follow_library_changes(tmp_path: Path) -> None:
 
 @needs_ffmpeg
 def test_multi_valued_artists_written_to_file(tmp_path: Path) -> None:
-    import mediafile
-
     lib, library_dir = _bootstrap_temp(tmp_path)
 
     # A real file is required: the point of the multi-valued fields is the tag

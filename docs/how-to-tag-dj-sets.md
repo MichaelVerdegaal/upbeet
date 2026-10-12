@@ -33,8 +33,8 @@ album there is nothing else in the album view for the repeat to crowd out.
 1. Open Upbeet and select the **Library** tab.
 2. Query for the item and click its row to open the editor.
 3. Fill the fields per the mapping above. The **Album artists** and **Album**
-    inputs autocomplete from the presenters and albums already in your library,
-    so a festival you have filed before completes as you type.
+    inputs autocomplete from the album artists and albums already saved in your
+    library, so a festival you have filed before completes as you type.
 4. Click **Save**.
 
 ## Self-released mixes

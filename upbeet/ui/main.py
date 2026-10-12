@@ -16,6 +16,12 @@ from upbeet.ui.import_view import import_view
 from upbeet.ui.library_view import library_view
 
 
+def _tab_name(tabs: ui.tabs) -> str:
+    """The name of the selected tab, whether the value holds the tab or its name."""
+    selected = tabs.value
+    return selected.props["name"] if isinstance(selected, ui.tab) else selected
+
+
 def build_ui(services: Services) -> None:
     """Build the top-level tabbed UI on the current page.
 
@@ -32,7 +38,7 @@ def build_ui(services: Services) -> None:
 
         with ui.tab_panels(tabs, value=library_tab).classes("w-full"):
             with ui.tab_panel(library_tab):
-                library_view(services)
+                library_view(services, lambda: _tab_name(tabs) == "Library")
             with ui.tab_panel(import_tab):
                 import_view(services)
 

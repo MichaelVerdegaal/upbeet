@@ -10,7 +10,7 @@ from nicegui.testing import User
 
 from upbeet.services import Services
 
-from .helpers import fire, make_tagged_mp3, needs_ffmpeg
+from .helpers import fire, make_tagged_mp3, needs_ffmpeg, press
 
 
 def _add_songs(services: Services) -> None:
@@ -158,3 +158,66 @@ async def test_editor_saves_through_the_artists_field(
     saved = temp_library.lib.items("title:Fog").get()
     assert saved.artists == ["Alice", "Bob"]
     assert saved.artist == "Alice & Bob"
+
+
+async def test_invalid_query_is_reported_and_the_table_keeps_working(
+    temp_library: Services, user: User
+) -> None:
+    _add_songs(temp_library)
+
+    await user.open("/")
+    user.find(kind=ui.input, content="Query").type("year:abc")
+    user.find(kind=ui.button, content="Query").click()
+    await user.should_see("Invalid query")
+
+    table = _table(user)
+    assert len(table.rows) == 3
+    # Sorting still works: the bad query was not kept.
+    fire(
+        table,
+        "request",
+        {"pagination": {"page": 1, "rowsPerPage": 50, "sortBy": "title"}},
+    )
+    assert [row["title"] for row in table.rows] == ["Fog", "Rain", "Sunshine"]
+
+
+async def test_filter_drops_a_genre_the_library_no_longer_has(
+    temp_library: Services, user: User
+) -> None:
+    _add_songs(temp_library)
+
+    await user.open("/")
+    genre_filter = user.find(kind=ui.select, content="Filter by genre").elements.pop()
+    genre_filter.set_value(["Rock"])
+    await user.should_see("1 item(s)")
+
+    # Rock disappears from the library: the filter must not keep selecting it.
+    sunshine = temp_library.lib.items("title:Sunshine").get()
+    sunshine["genres"] = "Jazz"
+    sunshine.store()
+    user.find(kind=ui.button, content="Query").click()
+
+    assert genre_filter.value == []
+    await user.should_see("3 item(s)")
+
+
+async def test_cursor_keys_leave_the_library_alone_on_the_import_tab(
+    temp_library: Services, user: User
+) -> None:
+    _add_songs(temp_library)
+
+    await user.open("/")
+    table = _table(user)
+    first = table.selected[0]["id"]
+
+    # On the library tab the keys work...
+    press(user, "ArrowDown")
+    moved = table.selected[0]["id"]
+    assert moved != first
+
+    # ...on the import tab they do nothing, and no editor opens.
+    user.find(kind=ui.tab, content="Import").click()
+    press(user, "ArrowDown")
+    press(user, "Enter")
+    await user.should_not_see("Edit item")
+    assert table.selected[0]["id"] == moved

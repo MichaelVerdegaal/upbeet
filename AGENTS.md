@@ -18,7 +18,7 @@ specification, non-goals, and milestone plan.
 - `upbeet/services.py` - `Services`: the library, the import runner and the
     suggestions, built once in `ui/main.py` and passed to every view.
 - `upbeet/items.py` - library item reads, writes, and the field table the views
-    render. Every function takes the `Library` it works on.
+    render. The functions that read or write items take the `Library` they work on.
 - `upbeet/browser.py` - the library table's query, sort, page and cursor state,
     with no NiceGUI in it.
 - `upbeet/suggestions.py`, `upbeet/folders.py` - input suggestions, from the
