@@ -1,8 +1,9 @@
 """Snapshot and restore beets import config between sessions.
 
 beets' importer reads ``config["import"]`` globally while it runs, so there is no
-per-session config to hand it. This is the one place that writes those values,
-and only the importer thread calls it (see ``ImportRunner``).
+per-session config to hand it. These values are written for the length of one
+session, from the importer thread only (see ``ImportRunner``); the session adds
+``set_fields`` as the user answers, and ``import_config`` puts it back.
 """
 
 from __future__ import annotations

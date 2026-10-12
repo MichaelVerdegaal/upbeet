@@ -95,9 +95,11 @@ def apply_edits(item: Item, values: dict[str, str]) -> None:
     is opened. Only fields whose value differs from the item's current text are
     written, so an untouched field keeps whatever the file already carries.
     Writing a non-empty ``artists``/``albumartists`` also sets its display name
-    (``artist``/``albumartist``) by joining the parsed values with ' & '; a
-    cleared multi-field leaves the display name alone rather than wiping it. A
-    display name set in ``values`` wins over the derived one.
+    (``artist``/``albumartist``) by joining the parsed values with ' & ', but
+    only when the display name still just follows the old values. One set by
+    hand ("Alice feat. Bob") is kept. A cleared multi-field leaves the display
+    name alone rather than wiping it, and a display name set in ``values`` wins
+    over the derived one.
 
     Args:
         item: The item to change, mutated in place.
@@ -114,13 +116,21 @@ def apply_edits(item: Item, values: dict[str, str]) -> None:
     for field, value in changed.items():
         if field in DISPLAY_NAME_FIELDS:
             continue
-        item[field] = value
         singular = DERIVED_SINGULARS.get(field)
-        if singular is not None and value.strip():
+        follows_values = singular is not None and (
+            not item.get(singular) or item.get(singular) == _join_names(item, field)
+        )
+        item[field] = value
+        if follows_values and value.strip():
             item[singular] = " & ".join(split_multi(field, value))
     for field in DISPLAY_NAME_FIELDS:
         if field in changed:
             item[field] = changed[field]
+
+
+def _join_names(item: Item, field: str) -> str:
+    """The display name that ``field``'s current values would derive."""
+    return " & ".join(split_multi(field, field_text(item, field)))
 
 
 def item_to_row(item: Item) -> dict[str, object]:

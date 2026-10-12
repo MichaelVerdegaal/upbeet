@@ -181,5 +181,9 @@ def open_editor(
             ui.button("Cancel", on_click=dialog.close)
             ui.button("Save", on_click=save)
 
-    dialog.on("hide", on_close)
+    def closed() -> None:
+        dialog.delete()
+        on_close()
+
+    dialog.on("hide", closed)
     dialog.open()

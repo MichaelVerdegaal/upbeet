@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from beets.dbcore.query import InvalidQueryError
 from beets.library import Item, Library
 
 from upbeet.browser import LibraryBrowser
@@ -23,7 +24,7 @@ library: {(tmp_path / "library.db").as_posix()}
         ("Bravo", "Rock", 2001),
         ("alpha", "", 0),
         ("Charlie", "Jazz; Rock", 1999),
-        ("Delta", "Jazz", 2010),
+        ("Delta", "Jazz", 800),
         ("Echo", "", 2005),
     ]
     for title, genres, year in songs:
@@ -64,11 +65,11 @@ def test_sort_is_case_insensitive_numeric_and_keeps_blanks_last(lib: Library) ->
 
     browser.sort_by, browser.descending = "year", False
     browser.reload()
-    assert [row["year"] for row in browser.rows] == [1999, 2001, 2005, 2010, ""]
+    assert [row["year"] for row in browser.rows] == [800, 1999, 2001, 2005, ""]
 
     browser.descending = True
     browser.reload()
-    assert [row["year"] for row in browser.rows] == [2010, 2005, 2001, 1999, ""]
+    assert [row["year"] for row in browser.rows] == [2005, 2001, 1999, 800, ""]
 
 
 def test_cursor_clamps_and_pages_follow_it(lib: Library) -> None:
@@ -170,3 +171,55 @@ def test_empty_result_has_no_cursor_row(lib: Library) -> None:
     assert browser.current is None
     assert browser.page_rows == []
     assert browser.move(1) is False
+
+
+def test_reload_after_an_item_leaves_the_result_stays_on_the_same_position(
+    lib: Library,
+) -> None:
+    browser = LibraryBrowser(lib)
+    browser.no_genre = True
+    browser.reload()
+    assert _titles(browser) == ["alpha", "Echo"]
+    browser.move(1)
+
+    item = lib.items("title:Echo").get()
+    item["genres"] = "Ambient"
+    item.store()
+    browser.reload(keep_cursor=True)
+
+    # Echo is gone; the cursor stays put, clamped to the one row left.
+    assert _titles(browser) == ["alpha"]
+    assert browser.index == 0
+
+
+def test_rejected_query_leaves_the_browser_as_it_was(lib: Library) -> None:
+    browser = LibraryBrowser(lib)
+    browser.reload(query="title:Delta", genres=["Jazz"])
+    assert _titles(browser) == ["Delta"]
+
+    with pytest.raises(InvalidQueryError):
+        browser.reload(query="year:abc", genres=[])
+
+    assert (browser.query, browser.genres) == ("title:Delta", ["Jazz"])
+    assert _titles(browser) == ["Delta"]
+
+
+def test_sorting_does_not_query_again(
+    lib: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    browser = LibraryBrowser(lib)
+    browser.reload()
+
+    def no_query(*_: object) -> None:
+        raise AssertionError("sorting must reuse the rows already loaded")
+
+    monkeypatch.setattr("upbeet.browser.query_rows", no_query)
+    browser.apply_pagination(
+        {"page": 1, "rowsPerPage": 50, "sortBy": "title", "descending": False}
+    )
+    assert _titles(browser) == ["alpha", "Bravo", "Charlie", "Delta", "Echo"]
+
+    browser.apply_pagination(
+        {"page": 1, "rowsPerPage": 50, "sortBy": None, "descending": False}
+    )
+    assert _titles(browser) == ["Bravo", "alpha", "Charlie", "Delta", "Echo"]

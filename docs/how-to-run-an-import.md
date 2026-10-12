@@ -20,8 +20,8 @@ This guide assumes Upbeet is already running and the source music folder is moun
 6. Click **Start import**. A progress line shows how many tracks you have tagged this session and how many are left.
 7. If Autotag is on, Upbeet shows each track (or album) with its candidates. Choose:
     - **Apply** under a candidate to import with that match.
-    - **Edit tags yourself** to set the tags, then **Import with edits** to add the file with your values. Fill in **Artists** (`; ` separated) once; the display artist is derived from it (`P Money & JME & Wiley`). Open **Display names** only to set the shown name by hand. This panel opens automatically when there are no candidates, so a track autotag cannot match still goes in with the right tags in one pass instead of being skipped and fixed later. For an album, the edits apply to every track in the folder.
-    - **Import as-is** to add the file or folder with its current tags, unchanged.
+    - **Edit tags yourself** to set the tags, then **Import with edits** to add the file with your values. Fill in **Artists** (`; ` separated) once; the display artist is derived from it (`P Money & JME & Wiley`). Open **Display names** only to set the shown name by hand; a name set by hand is kept when the artists change later. This panel opens automatically when there are no candidates, so a track autotag cannot match still goes in with the right tags in one pass instead of being skipped and fixed later. For an album, the edits apply to every track in the folder.
+    - **Import as-is** to add the file or folder with its current tags. If **Genres** is filled in, the genres are written to the file too.
     - **Import as tracks** (albums only) to ask about each file in the folder on its own.
     - **Skip** to *not* import this file or folder: it stays where it is and the import moves to the next one.
     - **Stop import**, beside the prompt's title, to stop the whole session.
@@ -34,7 +34,9 @@ This guide assumes Upbeet is already running and the source music folder is moun
 
 **Source folder**, **Tracks/Albums** and **Autotag** are fixed for a run. Stop the import to change them.
 
-**Stop import** takes effect at the next prompt. With Autotag off there are no prompts, so the import runs to the end.
+**Stop import** is on the prompt, so it ends the session at the prompt that is showing. With Autotag off the only prompts are duplicates, and Genres is locked as well, because nothing reads it again.
+
+With Autotag off, files are added with their tags untouched, and **Genres** is saved to the library database only. Turn Autotag on and use **Import as-is** to also write the genres into the files.
 
 ## What happens next
 

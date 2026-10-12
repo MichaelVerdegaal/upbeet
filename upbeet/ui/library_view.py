@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
+from beets.dbcore.query import InvalidQueryError
 from nicegui import ui
 from nicegui.events import GenericEventArguments, KeyEventArguments
 
@@ -52,12 +55,14 @@ _TOP_PAGER = r"""
 class LibraryPanel:
     """The library page: query and filter controls over a paged table."""
 
-    def __init__(self, services: Services) -> None:
+    def __init__(self, services: Services, is_visible: Callable[[], bool]) -> None:
         self.services = services
+        self.is_visible = is_visible
         self.browser = LibraryBrowser(services.lib, _ROWS_PER_PAGE)
-        # While the editor is open the global keys stand down, so they do not
+        # While a dialog is open the global keys stand down, so they do not
         # move the cursor under it.
-        self.editor_open = False
+        self.dialog_open = False
+        self._genre_options: list[str] = []
         self._build()
         self.refresh()
 
@@ -78,7 +83,7 @@ class LibraryPanel:
 
         with ui.row().classes("q-gutter-sm items-center"):
             self.genre_select = ui.select(
-                options=self.services.suggestions.get("genres"),
+                options=[],
                 label="Filter by genre",
                 multiple=True,
                 clearable=True,
@@ -112,12 +117,27 @@ class LibraryPanel:
 
     def refresh(self, *, keep_cursor: bool = False) -> None:
         """Run the query and filters again and show the result."""
-        browser = self.browser
-        browser.query = self.query_input.value or ""
-        browser.genres = list(self.genre_select.value or [])
-        browser.no_genre = bool(self.no_genre_toggle.value)
-        browser.reload(keep_cursor=keep_cursor)
+        self._update_genre_options()
+        try:
+            self.browser.reload(
+                query=self.query_input.value or "",
+                genres=list(self.genre_select.value or []),
+                no_genre=bool(self.no_genre_toggle.value),
+                keep_cursor=keep_cursor,
+            )
+        except InvalidQueryError as exc:
+            ui.notify(f"Invalid query: {exc}", type="negative")
+            return
         self._show()
+
+    def _update_genre_options(self) -> None:
+        """Offer the genres the library has now, dropping chosen ones it lost."""
+        options = self.services.suggestions.get("genres")
+        if options == self._genre_options:
+            return
+        self._genre_options = options
+        chosen = [genre for genre in self.genre_select.value or [] if genre in options]
+        self.genre_select.set_options(options, value=chosen)
 
     def _show(self) -> None:
         """Push the current page, cursor, and sort to the table."""
@@ -144,7 +164,12 @@ class LibraryPanel:
         # the current row. The keyboard ignores form fields, so these never fight
         # typing in an input.
         browser = self.browser
-        if self.editor_open or not browser.rows or not event.action.keydown:
+        if (
+            self.dialog_open
+            or not self.is_visible()
+            or not browser.rows
+            or not event.action.keydown
+        ):
             return
         if event.key.arrow_down:
             browser.move(1)
@@ -179,12 +204,12 @@ class LibraryPanel:
             self._show()
 
         def opened() -> None:
-            self.editor_open = True
+            self.dialog_open = True
 
         def closed() -> None:
             # Runs for every close (Save, Cancel, Esc, backdrop), so the
-            # editor-open flag and the table end up back in sync.
-            self.editor_open = False
+            # dialog flag and the table end up back in sync.
+            self.dialog_open = False
             self.refresh(keep_cursor=True)
 
         open_editor(
@@ -200,6 +225,23 @@ class LibraryPanel:
         if not ids:
             ui.notify("No songs are shown.", type="warning")
             return
+
+        self.dialog_open = True
+        done = False
+
+        def closed() -> None:
+            # Runs for every close (Apply, Cancel, Esc, backdrop), once.
+            nonlocal done
+            if done:
+                return
+            done = True
+            self.dialog_open = False
+            dialog.delete()
+            self.refresh(keep_cursor=True)
+
+        def dismiss() -> None:
+            dialog.close()
+            closed()
 
         with ui.dialog() as dialog, ui.card().classes("w-96"):
             ui.label("Set genres").classes("text-h6")
@@ -223,9 +265,8 @@ class LibraryPanel:
                     count, write_failures = set_genres(self.services.lib, ids, genres)
                 except Exception as exc:  # noqa: BLE001 - surfaced to the browser
                     ui.notify(f"Update failed: {exc}", type="negative")
-                    dialog.close()
+                    dismiss()
                     return
-                self.genre_select.set_options(self.services.suggestions.get("genres"))
                 if write_failures:
                     ui.notify(
                         f"Updated {count} item(s); tags could not be written "
@@ -234,16 +275,22 @@ class LibraryPanel:
                     )
                 else:
                     ui.notify(f"Updated {count} item(s)", type="positive")
-                dialog.close()
-                self.refresh(keep_cursor=True)
+                dismiss()
 
             with ui.row().classes("justify-end"):
-                ui.button("Cancel", on_click=dialog.close)
+                ui.button("Cancel", on_click=dismiss)
                 ui.button("Apply", on_click=apply)
 
+        dialog.on("hide", closed)
         dialog.open()
 
 
-def library_view(services: Services) -> None:
-    """Render the library query/edit interface."""
-    LibraryPanel(services)
+def library_view(services: Services, is_visible: Callable[[], bool]) -> None:
+    """Render the library query/edit interface.
+
+    Args:
+        services: The library and what is derived from it.
+        is_visible: Whether the library tab is the one showing, so the cursor
+            keys leave the other tab alone.
+    """
+    LibraryPanel(services, is_visible)

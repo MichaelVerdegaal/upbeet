@@ -76,6 +76,7 @@ class UpbeetImportSession(importer.ImportSession):
         self.to_ui = to_ui
         self.from_ui = from_ui
         self.genres = genres
+        self._applied_genres: str | None = None
         # Progress counters read by the UI poll loop. ``total`` is the files
         # found up front; ``tagged`` counts the tracks resolved so far.
         self.total = _count_audio_files(paths)
@@ -89,9 +90,24 @@ class UpbeetImportSession(importer.ImportSession):
         handled applies it to exactly that task and the ones after it.
         """
         self.genres = genres
+        # Every assignment to the config adds a source to it that is never
+        # removed, so only write when the value changed.
+        if genres == self._applied_genres:
+            return
+        self._applied_genres = genres
         beets.config["import"]["set_fields"] = (
             {"genres": genres} if genres.strip() else {}
         )
+
+    def _writes_tags(self, choice: object) -> object:
+        """Turn an as-is choice into one that also writes the genres to the file.
+
+        beets writes tags only for an applied match or a retag, so an as-is
+        import would keep the genres in the library database alone.
+        """
+        if choice is importer.Action.ASIS and self.genres.strip():
+            return importer.Action.RETAG
+        return choice
 
     def _wait_for_choice(self) -> Decision:
         """Block until the UI answers, translating ``ABORT`` into an unwind."""
@@ -117,7 +133,7 @@ class UpbeetImportSession(importer.ImportSession):
         # Reached only when the reply is not ABORT (that raises), so every
         # resolved track counts once, whether imported, edited, or skipped.
         self.tagged += 1
-        return choice
+        return self._writes_tags(choice)
 
     def choose_match(self, task: importer.ImportTask) -> AlbumMatch | importer.Action:
         logger.info(
@@ -133,7 +149,7 @@ class UpbeetImportSession(importer.ImportSession):
         # themselves as they are answered.
         if choice is not importer.Action.TRACKS:
             self.tagged += len(task.items)
-        return choice
+        return self._writes_tags(choice)
 
     def get_duplicate_action(
         self,

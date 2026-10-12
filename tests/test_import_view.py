@@ -1,15 +1,16 @@
 """In-process tests for the interactive import view's poll loop.
 
-These drive the real page with nicegui's test client and stub the running
+These drive the real page with nicegui's test client. Most stub the running
 session, so the queue -> poll -> render -> choice hand-off is exercised without
 running a real beets import (tests/test_import_session.py covers the pipeline).
 The stub is what a browser hitting the "Import running..." hang could not get
 past: a prompt sitting on ``to_ui`` that the poll timer has to pick up and
-render.
+render. The last tests start real imports from the page.
 """
 
 from __future__ import annotations
 
+import asyncio
 import queue
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from upbeet.importing.messages import (
 )
 from upbeet.importing.runner import ImportRunner
 from upbeet.services import Services
+from upbeet.ui import import_view
 from upbeet.ui.import_prompt import describe_task
 
 from .helpers import make_tagged_mp3, needs_ffmpeg
@@ -44,6 +46,7 @@ class _StubSession:
         self.from_ui: queue.Queue[FromUi] = queue.Queue()
         self.total = 0
         self.tagged = 0
+        self.genres = ""
 
 
 @pytest.fixture
@@ -69,7 +72,8 @@ def _track_task(artist: str, title: str) -> importer.SingletonImportTask:
 def _album_task(artist: str, album: str, titles: list[str]) -> importer.ImportTask:
     """A real album task with no candidates, as an unmatched folder gives."""
     items = [
-        Item(artist=artist, album=album, title=title, year=2020) for title in titles
+        Item(artist=artist, albumartist=artist, album=album, title=title, year=2020)
+        for title in titles
     ]
     task = importer.ImportTask(None, [b"/inbox/Brighter Days"], items)
     task.cur_artist = artist
@@ -79,7 +83,7 @@ def _album_task(artist: str, album: str, titles: list[str]) -> importer.ImportTa
 
 
 async def test_prompt_renders_and_choice_routes_back(
-    temp_library: Services, user: User, session: _StubSession
+    user: User, session: _StubSession
 ) -> None:
     session.to_ui.put(ChoicePrompt(_track_task("FACE 2 FACE", "BAD BOOMBOX")))
 
@@ -92,9 +96,7 @@ async def test_prompt_renders_and_choice_routes_back(
     assert session.from_ui.get(timeout=1) == Decision(importer.Action.ASIS, "")
 
 
-async def test_stop_import_sends_abort(
-    temp_library: Services, user: User, session: _StubSession
-) -> None:
+async def test_stop_import_sends_abort(user: User, session: _StubSession) -> None:
     session.to_ui.put(ChoicePrompt(_track_task("FACE 2 FACE", "BAD BOOMBOX")))
 
     await user.open("/")
@@ -105,22 +107,22 @@ async def test_stop_import_sends_abort(
 
 
 async def test_choice_carries_the_genres_field_as_it_reads_then(
-    temp_library: Services, user: User, session: _StubSession
+    user: User, session: _StubSession
 ) -> None:
     session.to_ui.put(ChoicePrompt(_track_task("FACE 2 FACE", "BAD BOOMBOX")))
 
     await user.open("/")
     await user.should_see("Import as-is", retries=50)
 
-    user.find(kind=ui.input, content="Genres").type("Hip-Hop; Spanish Hip-Hop")
+    _input(user, "Genres").set_value("Hip-Hop; Spanish Hip-Hop")
     user.find("Import as-is").click()
     assert session.from_ui.get(timeout=1) == Decision(
         importer.Action.ASIS, "Hip-Hop; Spanish Hip-Hop"
     )
 
 
-async def test_edit_fields_mutates_item_and_imports_asis(
-    temp_library: Services, user: User, session: _StubSession
+async def test_edit_fields_mutates_item_and_retags(
+    user: User, session: _StubSession
 ) -> None:
     task = _track_task("Unknown", "untitled")
     session.to_ui.put(ChoicePrompt(task))
@@ -129,15 +131,16 @@ async def test_edit_fields_mutates_item_and_imports_asis(
     # The edit panel is open by default when there are no candidates.
     await user.should_see("Import with edits", retries=50)
 
-    user.find(kind=ui.input, content="Title").type(" - live")
+    _input(user, "Title").set_value("untitled - live")
     user.find("Import with edits").click()
 
-    assert session.from_ui.get(timeout=1).choice is importer.Action.ASIS
+    # RETAG, not ASIS: only RETAG writes the edited tags into the file.
+    assert session.from_ui.get(timeout=1).choice is importer.Action.RETAG
     assert task.item.title == "untitled - live"
 
 
 async def test_edit_only_needs_artists_and_derives_display_name(
-    temp_library: Services, user: User, session: _StubSession
+    user: User, session: _StubSession
 ) -> None:
     task = _track_task("P Money", "Gunfingers")
     session.to_ui.put(ChoicePrompt(task))
@@ -145,16 +148,16 @@ async def test_edit_only_needs_artists_and_derives_display_name(
     await user.open("/")
     await user.should_see("Import with edits", retries=50)
 
-    user.find(kind=ui.input, content="Artists").type("; JME; Wiley")
+    _input(user, "Artists").set_value("P Money; JME; Wiley")
     user.find("Import with edits").click()
 
-    assert session.from_ui.get(timeout=1).choice is importer.Action.ASIS
+    assert session.from_ui.get(timeout=1).choice is importer.Action.RETAG
     assert task.item["artists"] == ["P Money", "JME", "Wiley"]
     assert task.item["artist"] == "P Money & JME & Wiley"
 
 
 async def test_album_prompt_offers_tracks_and_edits_every_track(
-    temp_library: Services, user: User, session: _StubSession
+    user: User, session: _StubSession
 ) -> None:
     task = _album_task("Alice", "Brighter Days", ["Sunshine", "Rain"])
     session.to_ui.put(ChoicePrompt(task))
@@ -164,18 +167,17 @@ async def test_album_prompt_offers_tracks_and_edits_every_track(
     await user.should_see("2 tracks in Brighter Days")
     await user.should_see("Import as tracks")
 
-    user.find(kind=ui.input, content="Album").type(" (Deluxe)")
+    _input(user, "Album").set_value("Brighter Days (Deluxe)")
     user.find("Import with edits").click()
 
-    assert session.from_ui.get(timeout=1).choice is importer.Action.ASIS
+    assert session.from_ui.get(timeout=1).choice is importer.Action.RETAG
     assert [item.album for item in task.items] == ["Brighter Days (Deluxe)"] * 2
-    # The tracks differ in title, and the edit left that field alone.
+    # The edit left the album artists alone, and the tracks differ in title.
+    assert [item.albumartist for item in task.items] == ["Alice", "Alice"]
     assert [item.title for item in task.items] == ["Sunshine", "Rain"]
 
 
-async def test_album_prompt_import_as_tracks(
-    temp_library: Services, user: User, session: _StubSession
-) -> None:
+async def test_album_prompt_import_as_tracks(user: User, session: _StubSession) -> None:
     session.to_ui.put(ChoicePrompt(_album_task("Alice", "Brighter Days", ["Sunshine"])))
 
     await user.open("/")
@@ -186,7 +188,7 @@ async def test_album_prompt_import_as_tracks(
 
 
 async def test_duplicate_prompt_lists_every_resolution_but_ask(
-    temp_library: Services, user: User, session: _StubSession
+    user: User, session: _StubSession
 ) -> None:
     session.to_ui.put(DuplicatePrompt(_track_task("FACE 2 FACE", "BAD BOOMBOX")))
 
@@ -203,7 +205,7 @@ async def test_duplicate_prompt_lists_every_resolution_but_ask(
 
 
 async def test_counts_show_tagged_and_remaining(
-    temp_library: Services, user: User, session: _StubSession
+    user: User, session: _StubSession
 ) -> None:
     session.total = 5
     session.tagged = 2
@@ -213,9 +215,7 @@ async def test_counts_show_tagged_and_remaining(
     await user.should_see("Remaining: 3")
 
 
-async def test_completion_reports_finished(
-    temp_library: Services, user: User, session: _StubSession
-) -> None:
+async def test_completion_reports_finished(user: User, session: _StubSession) -> None:
     session.to_ui.put(Finished())  # the message run() puts last
 
     await user.open("/")
@@ -223,13 +223,16 @@ async def test_completion_reports_finished(
 
 
 async def test_failure_is_reported_before_completion(
-    temp_library: Services, user: User, session: _StubSession
+    user: User, session: _StubSession
 ) -> None:
     session.to_ui.put(Failed(RuntimeError("boom")))
     session.to_ui.put(Finished())
 
     await user.open("/")
     await user.should_see("Import failed: boom", retries=50)
+    # Let the poll loop take the Finished message queued behind the failure.
+    await asyncio.sleep(0.5)
+    assert session.to_ui.empty()
     # The completion that follows a failure must not paper over it.
     await user.should_not_see("Import finished.")
 
@@ -238,6 +241,15 @@ def test_describe_task_names_singletons_and_albums() -> None:
     assert describe_task(_track_task("Alice", "Sunshine")) == "Alice - Sunshine"
     album = _album_task("Alice", "Brighter Days", ["Sunshine", "Rain"])
     assert describe_task(album) == "Alice - Brighter Days (2 tracks)"
+
+
+def _input(user: User, label: str) -> ui.input:
+    """The input with exactly this label ("Album" also matches "Album artists")."""
+    return next(
+        element
+        for element in user.find(kind=ui.input).elements
+        if element.props.get("label") == label
+    )
 
 
 def _pick_source_folder(user: User, folder: str) -> None:
@@ -254,7 +266,7 @@ async def test_start_import_without_autotag_runs_to_the_end(
     await user.open("/")
     _pick_source_folder(user, "set")
     user.find(kind=ui.checkbox, content="Autotag").click()
-    user.find(kind=ui.input, content="Genres").type("Rock; Jazz")
+    _input(user, "Genres").set_value("Rock; Jazz")
     user.find("Start import").click()
 
     await user.should_see("Import finished.", retries=100)
@@ -289,9 +301,11 @@ async def test_albums_mode_asks_once_and_locks_the_run_settings(
     # Genres can still change mid-run; the settings that cannot, are locked.
     assert not user.find("Start import").elements.pop().enabled
     assert not user.find(kind=ui.checkbox, content="Autotag").elements.pop().enabled
-    assert user.find(kind=ui.input, content="Genres").elements.pop().enabled
+    assert not user.find(kind=ui.toggle).elements.pop().enabled
+    assert not user.find(kind=ui.select, content="Source folder").elements.pop().enabled
+    assert _input(user, "Genres").enabled
 
-    user.find(kind=ui.input, content="Genres").type("Ambient")
+    _input(user, "Genres").set_value("Ambient")
     user.find("Import as-is").click()
 
     await user.should_see("Import finished.", retries=100)
@@ -301,3 +315,35 @@ async def test_albums_mode_asks_once_and_locks_the_run_settings(
     ]
     assert [item.genres for item in temp_library.lib.items("")] == [["Ambient"]] * 2
     assert [album.album for album in temp_library.lib.albums()] == ["Days"]
+
+
+@needs_ffmpeg
+async def test_import_that_ends_before_the_first_poll_still_unlocks_the_form(
+    temp_library: Services,
+    user: User,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Nothing to ask means the session is over in milliseconds. With a slow poll
+    # it is already released by the runner when the page first looks.
+    monkeypatch.setattr(import_view, "_POLL_INTERVAL", 0.5)
+    make_tagged_mp3(
+        tmp_path / "music" / "_inbox" / "set" / "One.mp3", artist="Alice", title="One"
+    )
+
+    await user.open("/")
+    _pick_source_folder(user, "set")
+    user.find(kind=ui.checkbox, content="Autotag").click()
+    user.find("Start import").click()
+
+    await user.should_see("Import finished.", retries=100)
+    assert user.find("Start import").elements.pop().enabled
+    assert temp_library.imports.current is None
+
+
+async def test_start_needs_a_source_folder(temp_library: Services, user: User) -> None:
+    await user.open("/")
+    user.find("Start import").click()
+
+    await user.should_see("Pick a source folder first.")
+    assert temp_library.imports.current is None

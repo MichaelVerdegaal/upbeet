@@ -42,6 +42,8 @@ class LibraryBrowser:
         self.descending = False
         self.rows_per_page = rows_per_page
         self.rows: list[dict[str, object]] = []
+        # The filtered result in query order, so a new sort needs no new query.
+        self._loaded: list[dict[str, object]] = []
         self.index = 0
 
     @property
@@ -78,22 +80,44 @@ class LibraryBrowser:
             "descending": self.descending,
         }
 
-    def reload(self, *, keep_cursor: bool = False) -> None:
+    def reload(
+        self,
+        *,
+        query: str | None = None,
+        genres: list[str] | None = None,
+        no_genre: bool | None = None,
+        keep_cursor: bool = False,
+    ) -> None:
         """Run the query again and rebuild the filtered, sorted rows.
 
+        A query beets rejects raises and leaves the browser as it was, query,
+        filters and rows included.
+
         Args:
+            query: A new beets query; the current one when omitted.
+            genres: New genre filter; the current one when omitted.
+            no_genre: New "no genre" switch; the current one when omitted.
             keep_cursor: Stay on the same item when it is still in the result,
                 for a reload after an edit. Otherwise the cursor goes back to
-                the first row, as for a new query.
+                the first row, as for a new query. An item that has left the
+                result leaves the cursor on the same position.
         """
+        query = self.query if query is None else query
+        genres = self.genres if genres is None else genres
+        no_genre = self.no_genre if no_genre is None else no_genre
+        loaded = filter_rows(query_rows(self._lib, query), genres, no_genre)
+
         kept_id = self.current["id"] if keep_cursor and self.current else None
-        rows = filter_rows(
-            query_rows(self._lib, self.query), self.genres, self.no_genre
-        )
-        self.rows = _sorted_rows(rows, self.sort_by, self.descending)
-        self.index = 0
+        kept_index = self.index
+        self.query, self.genres, self.no_genre = query, genres, no_genre
+        self._loaded = loaded
+        self._sort()
+        self.index = min(kept_index, max(len(self.rows) - 1, 0)) if keep_cursor else 0
         if kept_id is not None:
             self.select_id(kept_id)
+
+    def _sort(self) -> None:
+        self.rows = _sorted_rows(self._loaded, self.sort_by, self.descending)
 
     def select_id(self, item_id: object) -> bool:
         """Move the cursor to an item; False if it is not in the result."""
@@ -128,7 +152,8 @@ class LibraryBrowser:
         if (sort_by, descending) != (self.sort_by, self.descending):
             current = self.current
             self.sort_by, self.descending = sort_by, descending
-            self.reload()
+            self._sort()
+            self.index = 0
             if current is not None:
                 self.select_id(current["id"])
             return

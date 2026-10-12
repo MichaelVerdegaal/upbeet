@@ -47,6 +47,9 @@ class ImportPanel:
         # returns, so the panel holds on to it until the Finished message has
         # been drained.
         self.tracked: UpbeetImportSession | None = None
+        # The last session this panel saw end, so it is not attached to again
+        # while the runner is still winding it down.
+        self._finished: UpbeetImportSession | None = None
         self.failed = False
         self.ticks = 0
         self._build()
@@ -73,7 +76,8 @@ class ImportPanel:
         self.genres.tooltip(
             "One or more genres separated by '; ', written as tags for downstream "
             "players (Navidrome, Symfonium) to browse by. You can change it "
-            "during an import; it applies from the next answer."
+            "during an import; it applies from the next answer. With Autotag "
+            "off they are saved to the library only, not to the files."
         )
         self.autotag = ui.checkbox("Autotag", value=True)
         self.autotag.tooltip(
@@ -127,10 +131,12 @@ class ImportPanel:
     def _set_running(self, running: bool) -> None:
         """Lock the settings that are fixed for a run while one is going.
 
-        Genres stays open: it is read again at every answer.
+        Genres stays open while there are prompts to read it at, which is only
+        so with Autotag on.
         """
         for control in (self.path, self.mode, self.autotag, self.start_button):
             control.set_enabled(not running)
+        self.genres.set_enabled(not running or bool(self.autotag.value))
 
     def _refresh_suggestions(self) -> None:
         """Refresh the inputs once an import has added items.
@@ -147,13 +153,16 @@ class ImportPanel:
             self.path.set_autocomplete(folders)
 
     def _start(self) -> None:
+        if not (self.path.value or "").strip():
+            ui.notify("Pick a source folder first.", type="warning")
+            return
         path = self._resolve_path()
         if not path.exists():
             logger.warning("Import requested for missing path: {}", path)
             ui.notify(f"Path does not exist: {path}", type="negative")
             return
         try:
-            self.services.imports.start(
+            session = self.services.imports.start(
                 [path],
                 singletons=self.mode.value == "tracks",
                 autotag=self.autotag.value,
@@ -163,8 +172,20 @@ class ImportPanel:
             logger.exception("Failed to start import")
             ui.notify(f"Failed to start import: {exc}", type="negative")
             return
+        # Track the session from here, not from the first poll tick that sees
+        # it: an import with nothing to ask can end before that tick.
+        self.tracked, self.failed = session, False
         self.status.set_text("Import running...")
         self._set_running(True)
+
+    def _finish(self, session: UpbeetImportSession) -> None:
+        """Unlock the form and refresh what the import changed."""
+        self.tracked, self._finished = None, session
+        self._set_running(False)
+        self._refresh_suggestions()
+        if not self.failed:
+            self.status.set_text("Import finished.")
+        self.prompt_container.clear()
 
     def _answer(self, session: UpbeetImportSession, choice: Choice) -> None:
         """Send the user's choice to the importer and take the prompt away."""
@@ -191,11 +212,16 @@ class ImportPanel:
                 "yes" if current is not None else "no",
             )
 
+        if current is self._finished:
+            current = None
         session = current or self.tracked
         if session is None:
             return
         if session is not self.tracked:
+            # Another page started this session. Its Genres are the ones to
+            # keep, not this page's empty field.
             self.tracked, self.failed = session, False
+            self.genres.set_value(session.genres)
             self.status.set_text("Import running...")
             self._set_running(True)
             logger.info(
@@ -210,6 +236,11 @@ class ImportPanel:
         try:
             message = session.to_ui.get_nowait()
         except queue.Empty:
+            # Finished is queued before the runner lets go of a session, so an
+            # empty queue behind a session the runner no longer reports (read
+            # at the top of this tick) means another page took the message.
+            if current is not session:
+                self._finish(session)
             return
 
         logger.info("Import poll received {}", type(message).__name__)
@@ -224,12 +255,7 @@ class ImportPanel:
                 ui.notify(f"Import failed: {error}", type="negative")
                 self.prompt_container.clear()
             case Finished():
-                self.tracked = None
-                self._set_running(False)
-                self._refresh_suggestions()
-                if not self.failed:
-                    self.status.set_text("Import finished.")
-                self.prompt_container.clear()
+                self._finish(session)
             case DuplicatePrompt(task=task):
                 render_duplicate_prompt(self.prompt_container, task, answer)
             case ChoicePrompt(task=task):

@@ -12,7 +12,9 @@ import mediafile
 import pytest
 from beets import plugins
 from beets.library import Library
+from nicegui import ui
 from nicegui.element import Element
+from nicegui.testing import User
 
 from upbeet import bootstrap as bootstrap_module
 from upbeet.bootstrap import bootstrap
@@ -74,7 +76,7 @@ def bootstrap_temp_library(config_dir: Path, config: str) -> Library:
     return bootstrap()
 
 
-def fire(element: Element, event_type: str, args: list[object]) -> None:
+def fire(element: Element, event_type: str, args: object) -> None:
     """Deliver a browser event to the handler an element registered for it.
 
     The test client has no Vue to emit events such as a table's ``rowClick`` or
@@ -86,3 +88,21 @@ def fire(element: Element, event_type: str, args: list[object]) -> None:
         if listener.type == event_type
     )
     element._handle_event({"listener_id": listener.id, "args": args})
+
+
+def press(user: User, key: str) -> None:
+    """Send a keydown for ``key`` to the page's keyboard element."""
+    user.find(kind=ui.keyboard).trigger(
+        "key",
+        {
+            "action": "keydown",
+            "repeat": False,
+            "altKey": False,
+            "ctrlKey": False,
+            "metaKey": False,
+            "shiftKey": False,
+            "key": key,
+            "code": key,
+            "location": 0,
+        },
+    )

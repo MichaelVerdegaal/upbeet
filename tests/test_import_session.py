@@ -7,6 +7,7 @@ the session runs.
 
 from __future__ import annotations
 
+import os
 import queue
 import sys
 import threading
@@ -14,6 +15,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+import mediafile
 from beets import importer, plugins
 from beets.library import Library
 
@@ -22,6 +24,7 @@ from upbeet.importing.messages import (
     ChoicePrompt,
     Decision,
     DuplicatePrompt,
+    Failed,
     Finished,
 )
 from upbeet.importing.overrides import import_config
@@ -234,6 +237,8 @@ def test_abort_unwinds_the_session_and_reports_finished(tmp_path: Path) -> None:
     thread.join(timeout=2)
 
     assert isinstance(messages[-1], Finished)
+    # An abort is a normal end, not a failure.
+    assert not any(isinstance(message, Failed) for message in messages)
     assert list(lib.items("")) == []
     assert (inbox_dir / "One.mp3").exists()
 
@@ -251,3 +256,29 @@ def test_count_uses_beets_ignore_rules(tmp_path: Path) -> None:
     assert _count_audio_files([folder]) == 2
     assert _count_audio_files([folder / "kept.mp3"]) == 1
     assert _count_audio_files([tmp_path / "absent"]) == 0
+
+
+@needs_ffmpeg
+def test_genres_reach_the_file_only_when_asked_for(tmp_path: Path) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    make_tagged_mp3(inbox_dir / "Plain.mp3", artist="Artist", title="Plain")
+    make_tagged_mp3(inbox_dir / "Genred.mp3", artist="Artist", title="Genred")
+
+    def answer(prompt: ChoicePrompt) -> Decision:
+        genres = "" if prompt.task.item.title == "Plain" else "Rock"
+        return Decision(importer.Action.ASIS, genres)
+
+    session = UpbeetImportSession(lib, [inbox_dir], queue.Queue(), queue.Queue())
+    _run_session(session, answer, autotag=True)
+
+    on_disk = {
+        item.title: mediafile.MediaFile(os.fsdecode(item.path)).genres
+        for item in lib.items("")
+    }
+    # As-is leaves the file alone; with genres filled in, they are written to
+    # it as well as to the database.
+    assert on_disk == {"Plain": None, "Genred": ["Rock"]}
+    assert {item.title: item.genres for item in lib.items("")} == {
+        "Plain": [],
+        "Genred": ["Rock"],
+    }
