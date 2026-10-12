@@ -15,29 +15,31 @@ import pytest
 from nicegui.testing import User
 from nicegui.testing.user_simulation import user_simulation
 
-from upbeet.suggestions import invalidate_suggestions
+from upbeet.services import Services
 from upbeet.ui.main import build_ui
 
 from .helpers import bootstrap_temp_library
 
 
 @pytest.fixture
-def temp_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Bootstrap an empty temp library and return its ``_inbox`` directory.
+def temp_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Services:
+    """Bootstrap an empty temp library and return the services around it.
 
-    ``build_ui`` reads the library as its views build, so one has to exist
-    before a page opens. ``UPBEET_MUSIC_DIR`` anchors the import view's source
-    input at the inbox.
+    ``UPBEET_MUSIC_DIR`` anchors the import view's source input at the
+    ``_inbox`` directory, which exists under ``tmp_path / "music"``.
     """
     music_dir = tmp_path / "music"
-    inbox = music_dir / "_inbox"
-    inbox.mkdir(parents=True)
+    (music_dir / "_inbox").mkdir(parents=True)
     (tmp_path / "library").mkdir()
     monkeypatch.setenv("UPBEET_MUSIC_DIR", str(music_dir))
 
     config = f"""\
 directory: {(tmp_path / "library").as_posix()}
 library: {(tmp_path / "library.db").as_posix()}
+
+paths:
+  default: $artist/$title
+  singleton: $artist/$title
 
 import:
   copy: yes
@@ -47,13 +49,12 @@ import:
 
 plugins: []
 """
-    bootstrap_temp_library(tmp_path / "config", config)
-    invalidate_suggestions()
-    return inbox
+    lib = bootstrap_temp_library(tmp_path / "config", config)
+    return Services.for_library(lib)
 
 
 @pytest.fixture
-async def user() -> AsyncGenerator[User]:
+async def user(temp_library: Services) -> AsyncGenerator[User]:
     """A nicegui test client bound to the real ``build_ui`` page."""
-    async with user_simulation(root=build_ui) as simulated_user:
+    async with user_simulation(root=lambda: build_ui(temp_library)) as simulated_user:
         yield simulated_user

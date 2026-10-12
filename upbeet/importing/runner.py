@@ -1,114 +1,118 @@
-"""Lifecycle helpers for starting and reattaching to import sessions."""
+"""Lifecycle of the one import session Upbeet allows at a time."""
 
 from __future__ import annotations
 
 import queue
 import threading
 from pathlib import Path
-from typing import Any
 
 from beets.library import Library
 from loguru import logger
 
+from .messages import ABORT, FromUi, ToUi
 from .overrides import import_config
-from .session import ABORT, UpbeetImportSession
-
-_current: UpbeetImportSession | None = None
-_current_lock = threading.Lock()
+from .session import UpbeetImportSession
 
 
-def _run_session(
-    session: UpbeetImportSession,
-    autotag: bool,
-    set_fields: dict[str, str],
-) -> None:
-    """Run the session under temporary config overrides, then release it.
+class ImportRunner:
+    """Starts, tracks, and aborts import sessions on a background thread.
 
-    The overrides are applied here, in the importer thread, so the global
-    config is mutated only while the session runs. The reference is dropped
-    after they are restored, so the next session cannot install its own
-    overrides while this one is unwinding.
+    beets' importer reads its config globally while it runs, so only one session
+    can exist at a time; ``start`` refuses a second one. The config overrides
+    are applied inside the importer thread, never from the UI thread.
     """
-    global _current
-    logger.info(
-        "Import thread started (autotag={}, set_fields={})", autotag, set_fields
-    )
-    try:
-        with import_config(singletons=True, autotag=autotag, set_fields=set_fields):
-            session.run()
-    finally:
-        logger.info("Import thread finished")
-        with _current_lock:
-            _current = None
 
+    def __init__(self, lib: Library) -> None:
+        self._lib = lib
+        self._current: UpbeetImportSession | None = None
+        self._lock = threading.Lock()
 
-def start_import(
-    lib: Library,
-    paths: list[Path],
-    *,
-    autotag: bool = False,
-    genres: str = "",
-) -> UpbeetImportSession:
-    """Start a new import session in a background thread.
+    @property
+    def current(self) -> UpbeetImportSession | None:
+        """The running session, or None if no session is active."""
+        with self._lock:
+            return self._current
 
-    Args:
-        lib: Bootstrapped beets Library.
-        paths: Folders or files to import.
-        autotag: Look up candidates via autotaggers.
-        genres: Multi-valued genres to set on imported items.
+    def start(
+        self,
+        paths: list[Path],
+        *,
+        singletons: bool = True,
+        autotag: bool = False,
+        genres: str = "",
+    ) -> UpbeetImportSession:
+        """Start a new import session in a background thread.
 
-    Returns:
-        The session instance, which carries the UI/importer queues.
-    """
-    global _current
-    with _current_lock:
-        if _current is not None:
-            raise RuntimeError("An import session is already running.")
+        Args:
+            paths: Folders or files to import.
+            singletons: Import every file on its own, not grouped as albums.
+            autotag: Look up candidates via autotaggers.
+            genres: Multi-valued genres to set on imported items.
 
+        Returns:
+            The session instance, which carries the UI/importer queues.
+
+        Raises:
+            RuntimeError: If a session is already running.
+        """
+        with self._lock:
+            if self._current is not None:
+                raise RuntimeError("An import session is already running.")
+
+            logger.info(
+                "Starting import: paths={}, singletons={}, autotag={}, genres={!r}",
+                [str(p) for p in paths],
+                singletons,
+                autotag,
+                genres,
+            )
+
+            to_ui: queue.Queue[ToUi] = queue.Queue()
+            from_ui: queue.Queue[FromUi] = queue.Queue()
+            session = UpbeetImportSession(self._lib, paths, to_ui, from_ui, genres)
+            self._current = session
+
+            thread = threading.Thread(
+                target=self._run,
+                args=(session, singletons, autotag),
+                daemon=True,
+            )
+            try:
+                thread.start()
+            except RuntimeError:
+                # _run is what releases the session, so without a thread to run
+                # it every later import would report one already running.
+                self._current = None
+                raise
+            return session
+
+    def _run(
+        self, session: UpbeetImportSession, singletons: bool, autotag: bool
+    ) -> None:
+        """Run the session under temporary config overrides, then release it.
+
+        The reference is dropped after the overrides are restored, so the next
+        session cannot install its own while this one is unwinding.
+        """
         logger.info(
-            "Starting import: paths={}, autotag={}, genres={!r}",
-            [str(p) for p in paths],
-            autotag,
-            genres,
-        )
-
-        to_ui: queue.Queue[Any] = queue.Queue()
-        from_ui: queue.Queue[Any] = queue.Queue()
-        session = UpbeetImportSession(lib, paths, to_ui, from_ui)
-        _current = session
-
-        set_fields: dict[str, str] = {}
-        if genres:
-            set_fields["genres"] = genres
-
-        thread = threading.Thread(
-            target=_run_session,
-            args=(session, autotag, set_fields),
-            daemon=True,
+            "Import thread started (singletons={}, autotag={})", singletons, autotag
         )
         try:
-            thread.start()
-        except RuntimeError:
-            # _run_session is what releases _current, so without a thread to
-            # run it every later import would report one already running.
-            _current = None
-            raise
-        return session
+            with import_config(singletons=singletons, autotag=autotag):
+                session.run()
+        finally:
+            logger.info("Import thread finished")
+            with self._lock:
+                self._current = None
 
+    def abort(self) -> None:
+        """Unwind the running session, if any.
 
-def current_session() -> UpbeetImportSession | None:
-    """Return the running session, or None if no session is active."""
-    with _current_lock:
-        return _current
-
-
-def abort_current_session() -> None:
-    """Unwind the running session, if any.
-
-    Safe to call when no session is active or when the importer is not waiting
-    on a decision: the sentinel is consumed by the next decision it reaches.
-    """
-    session = current_session()
-    if session is not None:
-        logger.info("Aborting the running import session")
-        session.from_ui.put(ABORT)
+        Safe to call when no session is active or when the importer is not
+        waiting on a decision: the sentinel is consumed by the next decision it
+        reaches.
+        """
+        session = self.current
+        if session is not None:
+            logger.info("Aborting the running import session")
+            session.from_ui.put(ABORT)

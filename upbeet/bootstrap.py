@@ -92,10 +92,3 @@ def bootstrap() -> Library:
         logger.warning("fpcalc not found on PATH; chroma fingerprinting is disabled")
 
     return _library
-
-
-def library() -> Library:
-    """Return the bootstrapped library, raising if ``bootstrap`` was not called."""
-    if _library is None:
-        raise RuntimeError("Library not bootstrapped. Call bootstrap() first.")
-    return _library

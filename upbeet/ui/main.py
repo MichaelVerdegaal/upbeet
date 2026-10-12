@@ -10,19 +10,18 @@ from nicegui import Client, app, ui
 # where relative imports raise ImportError and leave every request 404ing.
 # Keeping them absolute means turning reload back on cannot break the app.
 from upbeet.bootstrap import bootstrap
-from upbeet.importing.runner import abort_current_session
 from upbeet.logging_setup import setup_logging
+from upbeet.services import Services
 from upbeet.ui.import_view import import_view
 from upbeet.ui.library_view import library_view
 
 
-def build_ui() -> None:
+def build_ui(services: Services) -> None:
     """Build the top-level tabbed UI on the current page.
 
     Split out from :func:`main` so a test can mount the real page in-process
-    (``ui.run(root=build_ui)`` under ``nicegui.testing``) without the process
-    bootstrap or a running server. The caller is responsible for having
-    bootstrapped the library first, since the views read it as they build.
+    (``ui.run(root=lambda: build_ui(services))`` under ``nicegui.testing``)
+    without the process bootstrap or a running server.
     """
     # Cap the width and center it: full-bleed controls are a long mouse
     # journey on a wide monitor.
@@ -33,21 +32,21 @@ def build_ui() -> None:
 
         with ui.tab_panels(tabs, value=library_tab).classes("w-full"):
             with ui.tab_panel(library_tab):
-                library_view()
+                library_view(services)
             with ui.tab_panel(import_tab):
-                import_view()
+                import_view(services)
 
 
 def main() -> None:
-    """Open the beets library and build the top-level UI."""
+    """Open the beets library and serve the top-level UI."""
     setup_logging()
     logger.info("Starting Upbeet")
-    bootstrap()
+    services = Services.for_library(bootstrap())
 
     # on_delete fires once the browser has failed to reconnect within
     # ui.run's reconnect_timeout, so a brief network drop does not abort an
     # import the way on_disconnect would.
-    app.on_delete(abort_current_session)
+    app.on_delete(services.imports.abort)
 
     # A prompt that never appears could be a browser that reconnected to a
     # restarted server without picking up the poll timer again. Logging every
@@ -63,11 +62,17 @@ def main() -> None:
     app.on_connect(_log_connect)
     app.on_disconnect(_log_disconnect)
 
-    build_ui()
+    # reload spawns a second process that re-runs bootstrap() and watches the
+    # source tree, neither of which a container wants.
+    ui.run(
+        root=lambda: build_ui(services),
+        host="0.0.0.0",
+        port=8080,
+        title="Upbeet",
+        dark=True,
+        reload=False,
+    )
 
 
 if __name__ in {"__main__", "__mp_main__"}:
     main()
-    # reload spawns a second process that re-runs bootstrap() and watches the
-    # source tree, neither of which a container wants.
-    ui.run(host="0.0.0.0", port=8080, title="Upbeet", dark=True, reload=False)

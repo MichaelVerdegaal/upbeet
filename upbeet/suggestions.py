@@ -4,6 +4,8 @@ A derived cache of strings, not a mirror of library state: it holds no ids and
 no item data, nothing reads it as a source of truth, and it is never persisted.
 Every field is collected in one pass and rebuilt together, because a single
 sweep of the library is far cheaper than one query per field on each editor open.
+The cache follows the library's own revision counter, which beets bumps on every
+committed write, so nothing has to remember to invalidate it.
 
 ``genre`` and ``genres`` are kept apart because they are different fields.
 ``genres``, ``artists`` and ``albumartists`` are built-in multi-valued fields,
@@ -23,9 +25,8 @@ from __future__ import annotations
 import sqlite3
 
 from beets.dbcore.db import Transaction
-from beets.library import Item
+from beets.library import Item, Library
 
-from .bootstrap import library
 from .items import split_multi
 
 # Flexible attributes, held as whole strings as typed.
@@ -41,8 +42,6 @@ _PLAIN_FIELDS = ("album", "albumartist")
 
 SUGGESTED_FIELDS = _FLEX_FIELDS + _MULTI_FIELDS + _PLAIN_FIELDS
 
-_cache: dict[str, set[str]] | None = None
-
 
 def _distinct(tx: Transaction, field: str) -> list[sqlite3.Row]:
     """Every non-empty distinct value of a built-in column."""
@@ -52,46 +51,51 @@ def _distinct(tx: Transaction, field: str) -> list[sqlite3.Row]:
     )
 
 
-def _rebuild() -> dict[str, set[str]]:
-    """Collect every field's values in one read-only pass.
+class Suggestions:
+    """Distinct field values already in one library, rebuilt when it changes."""
 
-    Reading every Item to get one field costs about 300x more: ~3.7s against a
-    20k-item library versus ~11ms here, and this runs on the event loop.
-    """
-    values: dict[str, set[str]] = {field: set() for field in SUGGESTED_FIELDS}
-    with library().transaction() as tx:
-        for field in _FLEX_FIELDS:
-            for (value,) in tx.query(
-                f"SELECT DISTINCT value FROM {Item._flex_table} WHERE key = ?",
-                (field,),
-            ):
-                if value:
+    def __init__(self, lib: Library) -> None:
+        self._lib = lib
+        self._values: dict[str, set[str]] = {}
+        self._revision: int | None = None
+
+    def _rebuild(self) -> dict[str, set[str]]:
+        """Collect every field's values in one read-only pass.
+
+        Reading every Item to get one field costs about 300x more: ~3.7s
+        against a 20k-item library versus ~11ms here, and this runs on the
+        event loop.
+        """
+        values: dict[str, set[str]] = {field: set() for field in SUGGESTED_FIELDS}
+        with self._lib.transaction() as tx:
+            for field in _FLEX_FIELDS:
+                for (value,) in tx.query(
+                    f"SELECT DISTINCT value FROM {Item._flex_table} WHERE key = ?",
+                    (field,),
+                ):
+                    if value:
+                        values[field].add(value)
+            for field in _MULTI_FIELDS:
+                for (value,) in _distinct(tx, field):
+                    values[field].update(split_multi(field, value))
+            for field in _PLAIN_FIELDS:
+                for (value,) in _distinct(tx, field):
                     values[field].add(value)
-        for field in _MULTI_FIELDS:
-            for (value,) in _distinct(tx, field):
-                values[field].update(split_multi(field, value))
-        for field in _PLAIN_FIELDS:
-            for (value,) in _distinct(tx, field):
-                values[field].add(value)
-    return values
+        return values
 
+    def get(self, field: str) -> list[str]:
+        """Distinct values of ``field`` already in the library, sorted.
 
-def suggestions(field: str) -> list[str]:
-    """Distinct values of ``field`` already in the library, sorted.
+        Args:
+            field: One of ``SUGGESTED_FIELDS``.
 
-    Args:
-        field: One of ``SUGGESTED_FIELDS``.
-
-    Raises:
-        KeyError: If no suggestions are collected for that field.
-    """
-    global _cache
-    if _cache is None:
-        _cache = _rebuild()
-    return sorted(_cache[field])
-
-
-def invalidate_suggestions() -> None:
-    """Drop the cache so the next read rebuilds it."""
-    global _cache
-    _cache = None
+        Raises:
+            KeyError: If no suggestions are collected for that field.
+        """
+        # Read the revision before the sweep: a write that lands mid-sweep then
+        # leaves the stored revision behind, and the next call rebuilds.
+        revision = self._lib.revision
+        if self._revision != revision:
+            self._values = self._rebuild()
+            self._revision = revision
+        return sorted(self._values[field])

@@ -4,7 +4,7 @@ This guide assumes Upbeet is already running and the source music folder is moun
 
 ## Before you start
 
-- Only one import session runs at a time. If a session is already active, the Start import button is disabled.
+- Only one import session runs at a time. While one is active, the Start import button and the settings that are fixed for a run are disabled.
 - beets reads its config from `$UPBEET_MUSIC_DIR/beets-config`, or from `BEETSDIR` if you set it. Changing the config needs a container restart.
 - The source directory must be writable. Imports move successful files into the library and remove them from the source directory.
 
@@ -12,17 +12,29 @@ This guide assumes Upbeet is already running and the source music folder is moun
 
 1. Open Upbeet in a browser and select the **Import** tab.
 2. Pick the source folder from the **Source folder** dropdown. It is anchored at your `_inbox` (shown as a fixed prefix) and lists the folders inside it, so you just choose one (for example, `hiphop-es`).
-3. Fill in **Genres** for downstream players (for example, `Rock; Jazz`). Hover the field for a reminder of its format.
-4. **Autotag** is on by default, so beets looks up MusicBrainz/AcoustID candidates and shows the diff view. Uncheck it for quick as-is imports.
-5. Click **Start import**. A progress line shows how many tracks you have tagged this session and how many are left.
-6. If Autotag is on, Upbeet shows each track with its candidates. Choose:
+3. Choose how to import it:
+    - **Tracks** treats every file as its own song and asks about each one. Use it for single uploads and DJ sets.
+    - **Albums** treats each folder as one album and asks once per folder.
+4. Fill in **Genres** for downstream players (for example, `Rock; Jazz`). Hover the field for a reminder of its format.
+5. **Autotag** is on by default, so beets looks up MusicBrainz/AcoustID candidates and shows the diff view. Uncheck it for quick as-is imports.
+6. Click **Start import**. A progress line shows how many tracks you have tagged this session and how many are left.
+7. If Autotag is on, Upbeet shows each track (or album) with its candidates. Choose:
     - **Apply** under a candidate to import with that match.
-    - **Edit fields** to set the tags yourself, then **Import with edits** to add the file with your values. Fill in **Artists** (`; ` separated) once; the display artist is derived from it (`P Money & JME & Wiley`). This panel opens automatically when there are no candidates, so a track autotag cannot match still goes in with the right tags in one pass instead of being skipped and fixed later.
-    - **Import as-is** to add the file with its current tags, unchanged.
-    - **Skip** to *not* import this file: it stays where it is and the import moves to the next track.
-    - **Abort** to stop the whole session.
-7. If beets detects a duplicate, choose an action from the duplicate prompt.
-8. When the session finishes, the status changes to "Import finished."
+    - **Edit tags yourself** to set the tags, then **Import with edits** to add the file with your values. Fill in **Artists** (`; ` separated) once; the display artist is derived from it (`P Money & JME & Wiley`). Open **Display names** only to set the shown name by hand. This panel opens automatically when there are no candidates, so a track autotag cannot match still goes in with the right tags in one pass instead of being skipped and fixed later. For an album, the edits apply to every track in the folder.
+    - **Import as-is** to add the file or folder with its current tags, unchanged.
+    - **Import as tracks** (albums only) to ask about each file in the folder on its own.
+    - **Skip** to *not* import this file or folder: it stays where it is and the import moves to the next one.
+    - **Stop import**, beside the prompt's title, to stop the whole session.
+8. If beets detects a duplicate, choose an action from the duplicate prompt.
+9. When the session finishes, the status changes to "Import finished." and the settings unlock.
+
+## Changing settings during an import
+
+**Genres** stays editable while an import runs. The value in the field when you answer a prompt is the one written to that track or album, so a typo found at track 5 is fixed for track 5 onward. Tracks already answered keep what they got; use the Library tab to correct them.
+
+**Source folder**, **Tracks/Albums** and **Autotag** are fixed for a run. Stop the import to change them.
+
+**Stop import** takes effect at the next prompt. With Autotag off there are no prompts, so the import runs to the end.
 
 ## What happens next
 

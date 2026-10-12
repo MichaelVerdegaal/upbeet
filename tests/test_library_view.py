@@ -1,0 +1,160 @@
+"""In-process tests for the library page: browsing, filtering, and bulk genres."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from beets.library import Item
+from nicegui import ui
+from nicegui.testing import User
+
+from upbeet.services import Services
+
+from .helpers import fire, make_tagged_mp3, needs_ffmpeg
+
+
+def _add_songs(services: Services) -> None:
+    for title, genres in (("Sunshine", "Rock"), ("Rain", ""), ("Fog", "")):
+        Item(
+            db=services.lib, title=title, artist="Alice", genres=genres, album="Days"
+        ).add()
+
+
+def _table(user: User) -> ui.table:
+    return user.find(ui.table).elements.pop()
+
+
+async def test_table_shows_artists_and_a_summary(
+    temp_library: Services, user: User
+) -> None:
+    _add_songs(temp_library)
+
+    await user.open("/")
+    await user.should_see("3 item(s)")
+
+    table = _table(user)
+    assert [column["name"] for column in table.columns] == [
+        "id",
+        "title",
+        "artists",
+        "albumartists",
+        "album",
+        "year",
+        "genres",
+    ]
+    assert {row["title"] for row in table.rows} == {"Sunshine", "Rain", "Fog"}
+    # A file with only a display name still shows its artist.
+    assert {row["artists"] for row in table.rows} == {"Alice"}
+
+
+async def test_query_narrows_the_table(temp_library: Services, user: User) -> None:
+    _add_songs(temp_library)
+
+    await user.open("/")
+    user.find(kind=ui.input, content="Query").type("title:Rain")
+    user.find(kind=ui.button, content="Query").click()
+
+    await user.should_see("1 item(s)")
+    assert [row["title"] for row in _table(user).rows] == ["Rain"]
+
+
+async def test_table_is_given_one_page_and_the_full_count(
+    temp_library: Services, user: User
+) -> None:
+    for number in range(75):
+        Item(db=temp_library.lib, title=f"Song {number:02}", artist="Alice").add()
+
+    await user.open("/")
+    await user.should_see("75 item(s)")
+
+    table = _table(user)
+    assert len(table.rows) == 50
+    assert table.pagination["rowsNumber"] == 75
+
+    # Quasar asks for the next page rather than slicing the rows itself.
+    fire(
+        table,
+        "request",
+        {"pagination": {"page": 2, "rowsPerPage": 50, "sortBy": None}},
+    )
+    assert len(table.rows) == 25
+    assert table.pagination["page"] == 2
+
+    fire(
+        table,
+        "request",
+        {
+            "pagination": {
+                "page": 1,
+                "rowsPerPage": 50,
+                "sortBy": "title",
+                "descending": True,
+            }
+        },
+    )
+    assert table.rows[0]["title"] == "Song 74"
+
+
+async def test_set_genres_applies_to_the_shown_songs_only(
+    temp_library: Services, user: User
+) -> None:
+    _add_songs(temp_library)
+
+    await user.open("/")
+    user.find(kind=ui.checkbox).click()  # only songs without a genre
+    await user.should_see("2 item(s)")
+
+    user.find("Set genres...").click()
+    await user.should_see("replace the genres of the 2 item(s)")
+    user.find(kind=ui.input, content="Genres").type("Ambient; Drone")
+    user.find("Apply").click()
+
+    await user.should_see("Updated 2 item(s)")
+    by_title = {item.title: item.genres for item in temp_library.lib.items("")}
+    assert by_title == {
+        "Sunshine": ["Rock"],
+        "Rain": ["Ambient", "Drone"],
+        "Fog": ["Ambient", "Drone"],
+    }
+    # The tagged songs drop out of the "no genre" view.
+    await user.should_see("0 item(s)")
+
+
+async def test_set_genres_needs_a_value(temp_library: Services, user: User) -> None:
+    _add_songs(temp_library)
+
+    await user.open("/")
+    user.find("Set genres...").click()
+    user.find("Apply").click()
+
+    await user.should_see("Enter at least one genre.")
+    assert {item.title: item.genres for item in temp_library.lib.items("")} == {
+        "Sunshine": ["Rock"],
+        "Rain": [],
+        "Fog": [],
+    }
+
+
+@needs_ffmpeg
+async def test_editor_saves_through_the_artists_field(
+    temp_library: Services, user: User, tmp_path: Path
+) -> None:
+    # Saving writes tags into a real file, so the item needs one.
+    source = tmp_path / "library" / "Alice" / "Fog.mp3"
+    make_tagged_mp3(source, artist="Alice", title="Fog", album="Days")
+    item = Item.from_path(str(source))
+    temp_library.lib.add(item)
+
+    await user.open("/")
+    row = _table(user).rows[0]
+    fire(_table(user), "rowClick", [None, row])
+    await user.should_see("Edit item")
+    await user.should_see("Display names")
+
+    user.find(kind=ui.input, content="Artists").type("; Bob")
+    user.find("Save").click()
+
+    await user.should_see("Saved")
+    saved = temp_library.lib.items("title:Fog").get()
+    assert saved.artists == ["Alice", "Bob"]
+    assert saved.artist == "Alice & Bob"
