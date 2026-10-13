@@ -12,6 +12,8 @@ from beets.library import Library
 from beets.ui import _open_library
 from loguru import logger
 
+from .importing.genre_writer import GenreWriterPlugin
+
 _library: Library | None = None
 
 
@@ -82,6 +84,7 @@ def bootstrap() -> Library:
     beets.config.read()
     _check_library_directory()
     plugins.load_plugins()
+    GenreWriterPlugin()
     _library = _open_library(beets.config)
     plugins.send("library_opened", lib=_library)
 

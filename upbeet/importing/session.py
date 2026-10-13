@@ -158,7 +158,13 @@ class UpbeetImportSession(importer.ImportSession):
     ) -> importer.DuplicateAction:
         logger.info("Duplicate detected for {}", displayable_path(task.paths))
         self.to_ui.put(DuplicatePrompt(task))
-        return self._wait_for_choice().choice
+        action = self._wait_for_choice().choice
+        if action is importer.DuplicateAction.MERGE:
+            # beets re-queues the new files together with the library's copies
+            # as one task, which choose_match counts from scratch.
+            self.tagged -= len(task.items)
+            self.total += len(task.duplicate_items(self.lib))
+        return action
 
     def should_resume(self, path: object) -> bool:
         return False
