@@ -36,7 +36,7 @@ This guide assumes Upbeet is already running and the source music folder is moun
 
 **Stop import** is on the prompt, so it ends the session at the prompt that is showing. With Autotag off the only prompts are duplicates, and Genres is locked as well, because nothing reads it again.
 
-With Autotag off, files are added with their tags untouched, and **Genres** is saved to the library database only. Turn Autotag on and use **Import as-is** to also write the genres into the files.
+With Autotag off, files are added with their tags untouched except **Genres**, which is saved to the library database and written into the files.
 
 ## What happens next
 

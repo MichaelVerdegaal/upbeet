@@ -71,6 +71,7 @@ def _run_session(
     *,
     singletons: bool = True,
     autotag: bool = False,
+    on_duplicate: importer.DuplicateAction = importer.DuplicateAction.SKIP,
 ) -> list[object]:
     """Run the session, answering every prompt until it reports completion.
 
@@ -85,7 +86,7 @@ def _run_session(
             if isinstance(message, Finished):
                 return
             if isinstance(message, DuplicatePrompt):
-                session.from_ui.put(Decision(importer.DuplicateAction.SKIP))
+                session.from_ui.put(Decision(on_duplicate))
             elif isinstance(message, ChoicePrompt):
                 session.from_ui.put(answer(message))
 
@@ -282,3 +283,54 @@ def test_genres_reach_the_file_only_when_asked_for(tmp_path: Path) -> None:
         "Plain": [],
         "Genred": ["Rock"],
     }
+
+
+@needs_ffmpeg
+def test_genres_reach_file_tags_without_autotag(tmp_path: Path) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    make_tagged_mp3(inbox_dir / "One.mp3", artist="Alice", title="One")
+
+    session = UpbeetImportSession(
+        lib, [inbox_dir], queue.Queue(), queue.Queue(), genres="Rock; Jazz"
+    )
+    _run_session(session, _asis, autotag=False)
+
+    (item,) = lib.items("")
+    assert item.genres == ["Rock", "Jazz"]
+    assert mediafile.MediaFile(item.path).genres == ["Rock", "Jazz"]
+
+
+@needs_ffmpeg
+def test_merging_a_duplicate_counts_each_file_once(tmp_path: Path) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    for number, title in enumerate(("Sunshine", "Rain"), start=1):
+        make_tagged_mp3(
+            inbox_dir / "first" / f"{number} {title}.mp3",
+            artist="Alice",
+            title=title,
+            album="Brighter Days",
+        )
+    first = UpbeetImportSession(
+        lib, [inbox_dir / "first"], queue.Queue(), queue.Queue()
+    )
+    _run_session(first, _asis, singletons=False, autotag=True)
+
+    make_tagged_mp3(
+        inbox_dir / "second" / "3 Storm.mp3",
+        artist="Alice",
+        title="Storm",
+        album="Brighter Days",
+    )
+    second = UpbeetImportSession(
+        lib, [inbox_dir / "second"], queue.Queue(), queue.Queue()
+    )
+    _run_session(
+        second,
+        _asis,
+        singletons=False,
+        autotag=True,
+        on_duplicate=importer.DuplicateAction.MERGE,
+    )
+
+    assert second.total == 3
+    assert second.tagged == 3

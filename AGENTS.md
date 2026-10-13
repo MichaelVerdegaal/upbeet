@@ -24,7 +24,8 @@ specification, non-goals, and milestone plan.
 - `upbeet/suggestions.py`, `upbeet/folders.py` - input suggestions, from the
     library and from disk. The library ones follow `Library.revision`, so
     nothing invalidates them by hand.
-- `upbeet/importing/` - ImportSession subclass, the `ToUi`/`FromUi` message
+- `upbeet/importing/` - ImportSession subclass, `genre_writer.py` (writes Genres
+    to files when Autotag is off), the `ToUi`/`FromUi` message
     dataclasses (`messages.py`), the one-session runner, config overrides.
 - `upbeet/ui/` - NiceGUI views and entry point. `library_view.py` and
     `import_view.py` each hold a panel class that owns the page's state;
