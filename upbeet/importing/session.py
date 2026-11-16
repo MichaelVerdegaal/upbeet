@@ -2,45 +2,19 @@
 
 from __future__ import annotations
 
-import os
 import queue
 import threading
 from pathlib import Path
 
 import beets
-import mediafile
 from beets import importer
-from beets.autotag import AlbumMatch, TrackMatch
-from beets.importer.tasks import albums_in_dir
+from beets.autotag import AlbumMatch, Recommendation, TrackMatch
 from beets.library import Library
 from beets.util import bytestring_path, displayable_path
 from loguru import logger
 
+from ..folders import count_audio_files
 from .messages import Choice, ChoicePrompt, Decision, DuplicatePrompt, Prompt
-
-# Suffixes beets can import, used to size the progress counter up front.
-_AUDIO_SUFFIXES = frozenset(f".{ext}" for ext in mediafile.TYPES)
-
-
-def _count_audio_files(paths: list[Path]) -> int:
-    """Estimate the importable audio files under ``paths``.
-
-    The walk is beets' own ``albums_in_dir``, so the ``ignore`` patterns,
-    ``ignore_hidden`` and multi-disc grouping match what the importer will see.
-    It is only a total for the progress counter, so a missing path or an
-    unreadable folder counts as zero rather than raising.
-    """
-    total = 0
-    for path in paths:
-        if path.is_file():
-            total += path.suffix.lower() in _AUDIO_SUFFIXES
-        elif path.is_dir():
-            for _, files in albums_in_dir(bytestring_path(path)):
-                total += sum(
-                    Path(os.fsdecode(file)).suffix.lower() in _AUDIO_SUFFIXES
-                    for file in files
-                )
-    return total
 
 
 class UpbeetImportSession(importer.ImportSession):
@@ -56,12 +30,22 @@ class UpbeetImportSession(importer.ImportSession):
         prompt: What the importer is waiting on, or None while it works.
         total: Audio files found up front, for the progress counter.
         tagged: Tracks resolved so far, whether imported or skipped.
+        auto_applied: How many of those went in on a strong match, unasked.
+        imported: Where each imported file ended up, relative to the library
+            directory, oldest first.
         error: What ended the session, if it failed.
         aborted: Whether the user stopped the session.
         finished: Set by the runner once the session is over, however it ended.
     """
 
-    def __init__(self, lib: Library, paths: list[Path], genres: str = "") -> None:
+    def __init__(
+        self,
+        lib: Library,
+        paths: list[Path],
+        genres: str = "",
+        *,
+        auto_apply: bool = False,
+    ) -> None:
         super().__init__(
             lib=lib,
             paths=[bytestring_path(p) for p in paths],
@@ -71,8 +55,11 @@ class UpbeetImportSession(importer.ImportSession):
         self.genres = genres
         self._applied_genres: str | None = None
         self.prompt: Prompt | None = None
-        self.total = _count_audio_files(paths)
+        self.total = count_audio_files(paths)
         self.tagged = 0
+        self._auto_apply = auto_apply
+        self.auto_applied = 0
+        self.imported: list[str] = []
         self.error: Exception | None = None
         self.aborted = False
         self.finished = False
@@ -126,9 +113,28 @@ class UpbeetImportSession(importer.ImportSession):
         self._set_genres(reply.genres)
         return reply.choice
 
+    def _strong_match(
+        self, task: importer.ImportTask, tracks: int
+    ) -> TrackMatch | AlbumMatch | None:
+        """The best candidate, if beets rates it strong and auto-apply is on.
+
+        This is the rule of ``beet import`` without ``--timid``: a strong
+        recommendation is applied without asking. beets computes the rating
+        from ``match.strong_rec_thresh`` and friends; nothing is judged here.
+        """
+        if not (self._auto_apply and task.candidates):
+            return None
+        if task.rec is not Recommendation.strong:
+            return None
+        self.tagged += tracks
+        self.auto_applied += tracks
+        return task.candidates[0]
+
     def choose_item(
         self, task: importer.SingletonImportTask
     ) -> TrackMatch | importer.Action:
+        if match := self._strong_match(task, 1):
+            return match
         logger.info(
             "Awaiting choice for {} - {} ({} candidates)",
             task.item.artist,
@@ -140,6 +146,8 @@ class UpbeetImportSession(importer.ImportSession):
         return choice
 
     def choose_match(self, task: importer.ImportTask) -> AlbumMatch | importer.Action:
+        if match := self._strong_match(task, len(task.items)):
+            return match
         logger.info(
             "Awaiting choice for album {} - {} ({} tracks, {} candidates)",
             task.cur_artist,

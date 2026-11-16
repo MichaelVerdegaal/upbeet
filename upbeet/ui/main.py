@@ -40,7 +40,7 @@ def build_ui(services: Services) -> None:
             with ui.tab_panel(library_tab):
                 library_view(services, lambda: _tab_name(tabs) == "Library")
             with ui.tab_panel(import_tab):
-                import_view(services)
+                import_view(services, import_tab)
 
 
 def main() -> None:

@@ -8,7 +8,7 @@ from pathlib import Path
 from loguru import logger
 from nicegui import ui
 
-from ..folders import folder_suggestions, source_root
+from ..folders import WHOLE_ROOT, source_root, waiting_folders
 from ..importing.messages import Choice, ChoicePrompt, DuplicatePrompt, Prompt
 from ..importing.session import UpbeetImportSession
 from ..services import Services
@@ -23,21 +23,32 @@ _MODE_HELP = {
 }
 
 
+def _files(count: int) -> str:
+    return "1 file" if count == 1 else f"{count} files"
+
+
 def _format_progress(session: UpbeetImportSession) -> str:
-    return f"{session.tagged} of {session.total} tracks done"
+    progress = f"{session.tagged} of {session.total} tracks done"
+    if session.auto_applied:
+        progress += f", {session.auto_applied} applied without asking"
+    return progress
 
 
 class ImportPanel:
     """The import page: the setup form, or the running import and its prompt."""
 
-    def __init__(self, services: Services) -> None:
+    def __init__(self, services: Services, tab: ui.tab) -> None:
         self.services = services
         self.root = source_root()
+        # On the tab itself, so the Library screen shows that music is waiting.
+        with tab:
+            self.waiting_badge = ui.badge().props("floating")
         self._running = False
         # The prompt on screen, so a poll tick only renders a new one.
         self._shown: Prompt | None = None
         self._build()
         self._set_running(False)
+        self._refresh_waiting()
         ui.timer(interval=_POLL_INTERVAL, callback=self._poll)
 
     def _build(self) -> None:
@@ -55,6 +66,14 @@ class ImportPanel:
                     "Look up matches on MusicBrainz/AcoustID and confirm each "
                     "one. Off: import everything with the tags it has."
                 ).classes("text-caption text-grey")
+            with ui.row().classes("items-center"):
+                self.auto_apply = ui.checkbox(
+                    "Apply strong matches without asking", value=True
+                ).bind_enabled_from(self.autotag, "value")
+                ui.label(
+                    "As beet import does: you are only asked about the matches "
+                    "beets is not sure of (match.strong_rec_thresh)."
+                ).classes("text-caption text-grey")
 
         # Shown while an import runs: progress and the way out.
         with ui.card().classes("w-full") as self.run_card:
@@ -69,6 +88,7 @@ class ImportPanel:
                 )
             self.progress = ui.linear_progress(value=0, show_value=False)
             self.counts = ui.label("").classes("text-caption")
+            self.last_imported = ui.label("").classes("text-caption text-grey")
 
         # In both states: the one setting that can change during a run.
         self.genres = ui.input(
@@ -86,15 +106,17 @@ class ImportPanel:
             "Start import", icon="play_arrow", on_click=self._start
         )
         self.outcome = ui.label("")
+        # Where the last import put its files, in the library directory.
+        self.imported_list = ui.expansion("", icon="folder").classes("w-full")
+        self.imported_list.set_visibility(False)
         self.prompt_container = ui.column().classes("w-full")
 
     def _build_source_folder(self) -> ui.select | ui.input:
         """Build the source-folder control.
 
-        With an inbox root, a dropdown of the folders inside it: the root shows
-        as a fixed prefix and the value is the folder picked from it. Without a
-        root (a dev run with ``UPBEET_MUSIC_DIR`` unset), a plain input for an
-        absolute path.
+        With an inbox root, a dropdown of the folders in it that have music
+        waiting, filled by ``_refresh_waiting``. Without a root (a dev run with
+        ``UPBEET_MUSIC_DIR`` unset), a plain input for an absolute path.
         """
         if self.root is None:
             path_input = ui.input(
@@ -106,19 +128,43 @@ class ImportPanel:
             )
             return path_input
 
-        path_select = ui.select(
-            options=folder_suggestions(self.root), label="Source folder"
-        ).classes("w-full")
-        path_select.props(f'prefix="{self.root}{os.sep}"')
-        path_select.tooltip("Pick the folder to import from your inbox.")
+        with ui.row().classes("w-full items-center no-wrap"):
+            path_select = ui.select(options={}, label="Source folder").classes("grow")
+            ui.button(icon="refresh", on_click=self._refresh_waiting).props(
+                "flat round"
+            ).tooltip("Look in the inbox again.")
+        self.nothing_waiting = ui.label(f"Nothing is waiting in {self.root}.").classes(
+            "text-caption text-grey"
+        )
         return path_select
+
+    def _refresh_waiting(self) -> None:
+        """Read from disk which inbox folders have music waiting, and how much."""
+        if self.root is None:
+            self.waiting_badge.set_visibility(False)
+            return
+        waiting = waiting_folders(self.root)
+        self.path.set_options(
+            {
+                folder: (
+                    f"Everything in {self.root.name}"
+                    if folder == WHOLE_ROOT
+                    else folder
+                )
+                + f"  ·  {_files(count)}"
+                for folder, count in waiting.items()
+            }
+        )
+        total = waiting.get(WHOLE_ROOT, 0)
+        self.nothing_waiting.set_visibility(not total)
+        self.waiting_badge.set_text(str(total))
+        self.waiting_badge.set_visibility(bool(total))
 
     def _resolve_path(self) -> Path:
         """Full path to import from the source control.
 
-        With a root, the control holds the folder picked from inside it (the
-        prefix shows the root), so join the two; without one, the input is an
-        absolute path.
+        With a root, the control holds a folder relative to it; without one,
+        the input is an absolute path.
         """
         value = (self.path.value or "").strip()
         if self.root is not None:
@@ -137,21 +183,9 @@ class ImportPanel:
         self.genres.set_enabled(not running or bool(self.autotag.value))
         if running:
             self.outcome.set_text("")
+            self.last_imported.set_text("")
+            self.imported_list.set_visibility(False)
         self._show_prompt(None)
-
-    def _refresh_suggestions(self) -> None:
-        """Refresh the inputs once an import has added items.
-
-        The genre list is library-derived and now holds the new values; the
-        imported folders have moved out of the inbox, so the source folder list
-        is rebuilt from disk too.
-        """
-        self.genres.set_autocomplete(self.services.suggestions.get("genres"))
-        folders = folder_suggestions(self.root)
-        if isinstance(self.path, ui.select):
-            self.path.set_options(folders)
-        else:
-            self.path.set_autocomplete(folders)
 
     def _start(self) -> None:
         if not (self.path.value or "").strip():
@@ -167,6 +201,7 @@ class ImportPanel:
                 [path],
                 singletons=self.mode.value == "tracks",
                 autotag=self.autotag.value,
+                auto_apply=self.auto_apply.value,
                 genres=self.genres.value or "",
             )
         except Exception as exc:  # noqa: BLE001 - surfaced to the browser
@@ -186,7 +221,9 @@ class ImportPanel:
     def _finish(self, session: UpbeetImportSession) -> None:
         """Go back to the setup form and refresh what the import changed."""
         self._set_running(False)
-        self._refresh_suggestions()
+        self.genres.set_autocomplete(self.services.suggestions.get("genres"))
+        self._refresh_waiting()
+        self._show_imported(session)
         progress = _format_progress(session)
         if session.error is not None:
             self.outcome.set_text(f"Import failed: {session.error}")
@@ -195,6 +232,17 @@ class ImportPanel:
             self.outcome.set_text(f"Import stopped. {progress}.")
         else:
             self.outcome.set_text(f"Import finished. {progress}.")
+
+    def _show_imported(self, session: UpbeetImportSession) -> None:
+        """List where the import put its files."""
+        self.imported_list.set_visibility(bool(session.imported))
+        self.imported_list.set_text(
+            f"{_files(len(session.imported))} now in {os.fsdecode(self.services.lib.directory)}"
+        )
+        self.imported_list.clear()
+        with self.imported_list:
+            for path in session.imported:
+                ui.label(path).classes("text-caption")
 
     def _show_prompt(self, prompt: Prompt | None) -> None:
         """Render what the importer waits on, or that it is busy."""
@@ -232,12 +280,20 @@ class ImportPanel:
 
         self.counts.set_text(_format_progress(session))
         self.progress.set_value(session.tagged / session.total if session.total else 0)
+        if session.imported:
+            self.last_imported.set_text(f"Last imported: {session.imported[-1]}")
         if session.finished:
             self._finish(session)
         elif session.prompt is not self._shown:
             self._show_prompt(session.prompt)
 
 
-def import_view(services: Services) -> None:
-    """Render the import interface."""
-    ImportPanel(services)
+def import_view(services: Services, tab: ui.tab) -> None:
+    """Render the import interface.
+
+    Args:
+        services: The library and what is derived from it.
+        tab: The Import tab, which gets a badge with the number of files
+            waiting in the inbox.
+    """
+    ImportPanel(services, tab)

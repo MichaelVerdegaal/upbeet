@@ -1,12 +1,12 @@
-"""Tests for the source-folder suggestions used by the import view."""
+"""Tests for what the import view reads from the inbox on disk."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
+from upbeet.folders import WHOLE_ROOT, count_audio_files, source_root, waiting_folders
 
-from upbeet.folders import folder_suggestions, source_root
+from .helpers import make_silent_mp3, needs_ffmpeg
 
 
 def test_source_root_prefers_inbox(tmp_path: Path, monkeypatch) -> None:
@@ -30,32 +30,41 @@ def test_source_root_none_when_missing(tmp_path: Path, monkeypatch) -> None:
     assert source_root() is None
 
 
-def test_folder_suggestions_lists_directories(tmp_path: Path) -> None:
-    (tmp_path / "hiphop-es").mkdir()
-    (tmp_path / "techno").mkdir()
-    (tmp_path / "notes.txt").write_text("", encoding="utf-8")
-
-    assert folder_suggestions(tmp_path) == ["hiphop-es", "techno"]
-
-
-def test_folder_suggestions_walks_two_levels(tmp_path: Path) -> None:
-    album = tmp_path / "artist" / "album"
-    album.mkdir(parents=True)
-    (album / "deeper").mkdir()
-
-    suggestions = folder_suggestions(tmp_path)
-    assert "artist" in suggestions
-    assert str(Path("artist") / "album") in suggestions
-    # A third level is beyond the depth bound.
-    assert str(Path("artist") / "album" / "deeper") not in suggestions
-
-
-def test_folder_suggestions_skips_hidden(tmp_path: Path) -> None:
+@needs_ffmpeg
+def test_waiting_folders_counts_audio_and_leaves_out_empty_folders(
+    tmp_path: Path,
+) -> None:
+    make_silent_mp3(tmp_path / "hiphop-es" / "one.mp3")
+    make_silent_mp3(tmp_path / "hiphop-es" / "two.mp3")
+    make_silent_mp3(tmp_path / "artist" / "album" / "deeper" / "three.mp3")
+    (tmp_path / "empty").mkdir()
     (tmp_path / ".hidden").mkdir()
-    (tmp_path / "shown").mkdir()
-    assert folder_suggestions(tmp_path) == ["shown"]
+    (tmp_path / "hiphop-es" / "notes.txt").write_text("", encoding="utf-8")
+
+    # A folder's count includes its subfolders; a third level is not listed
+    # on its own.
+    assert waiting_folders(tmp_path) == {
+        WHOLE_ROOT: 3,
+        "artist": 1,
+        str(Path("artist") / "album"): 1,
+        "hiphop-es": 2,
+    }
 
 
-@pytest.mark.parametrize("root", [None, Path("/does/not/exist")])
-def test_folder_suggestions_empty_for_missing_root(root: Path | None) -> None:
-    assert folder_suggestions(root) == []
+def test_waiting_folders_empty_for_an_empty_or_missing_root(tmp_path: Path) -> None:
+    (tmp_path / "empty").mkdir()
+    assert waiting_folders(tmp_path) == {}
+    assert waiting_folders(tmp_path / "gone") == {}
+
+
+@needs_ffmpeg
+def test_count_uses_beets_ignore_rules(tmp_path: Path) -> None:
+    make_silent_mp3(tmp_path / "kept.mp3")
+    make_silent_mp3(tmp_path / "deeper" / "also kept.mp3")
+    # beets' default ``ignore`` skips dotfiles; the counter has to as well.
+    make_silent_mp3(tmp_path / ".hidden.mp3")
+    (tmp_path / "notes.txt").write_text("not music", encoding="utf-8")
+
+    assert count_audio_files([tmp_path]) == 2
+    assert count_audio_files([tmp_path / "kept.mp3"]) == 1
+    assert count_audio_files([tmp_path / "absent"]) == 0
