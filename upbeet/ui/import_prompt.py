@@ -16,12 +16,11 @@ from beets.autotag import AlbumMatch, Distance, TrackMatch
 from beets.library import Item
 from nicegui import ui
 
-from ..importing.messages import ABORT, Abort
+from ..importing.messages import Choice
 from ..items import apply_edits
 from ..services import Services
 from .item_editor import build_editor_form, changed_values
 
-Choice = TrackMatch | AlbumMatch | importer.Action | importer.DuplicateAction | Abort
 Answer = Callable[[Choice], None]
 
 # The import editors show only the multi-valued name fields; the display names
@@ -62,17 +61,6 @@ def _album_names(task: importer.ImportTask) -> tuple[str, str]:
 def _format_distance(distance: Distance) -> str:
     penalties = "; ".join(f"{key}: {value:.2f}" for key, value in distance.items())
     return penalties or "No penalties"
-
-
-def _render_header(title: str, answer: Answer) -> None:
-    """The prompt's title, with the way out of the whole session beside it."""
-    with ui.row().classes("w-full items-center justify-between no-wrap"):
-        ui.label(title).classes("text-h6")
-        stop = ui.button(
-            "Stop import", on_click=lambda: answer(ABORT), color="negative"
-        )
-        stop.props("flat")
-        stop.tooltip("Stop the whole import session now.")
 
 
 def _render_track_candidate(candidate: TrackMatch, index: int, answer: Answer) -> None:
@@ -158,7 +146,7 @@ def render_track_prompt(
     container.clear()
     with container:
         item = task.item
-        _render_header("Current file", answer)
+        ui.label("Current file").classes("text-h6")
         ui.label(f"{item.artist} - {item.title}")
         ui.label(f"Album: {item.album or ''}").classes("text-caption")
         ui.label(Path(os.fsdecode(item.path)).name).classes("text-caption")
@@ -209,7 +197,7 @@ def render_album_prompt(
     """Show one folder of tracks with album candidates and the plain actions."""
     container.clear()
     with container:
-        _render_header("Current album", answer)
+        ui.label("Current album").classes("text-h6")
         artist, album = _album_names(task)
         ui.label(f"{artist} - {album}")
         ui.label(
@@ -280,7 +268,7 @@ def render_duplicate_prompt(
     """Ask what to do with something that is already in the library."""
     container.clear()
     with container:
-        _render_header("Duplicate detected", answer)
+        ui.label("Duplicate detected").classes("text-h6")
         ui.label(describe_task(task))
         with ui.row().classes("q-gutter-sm"):
             for action in _DUPLICATE_ACTIONS:

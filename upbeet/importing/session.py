@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import queue
+import threading
 from pathlib import Path
 
 import beets
@@ -15,16 +16,7 @@ from beets.library import Library
 from beets.util import bytestring_path, displayable_path
 from loguru import logger
 
-from .messages import (
-    Abort,
-    ChoicePrompt,
-    Decision,
-    DuplicatePrompt,
-    Failed,
-    Finished,
-    FromUi,
-    ToUi,
-)
+from .messages import Choice, ChoicePrompt, Decision, DuplicatePrompt, Prompt
 
 # Suffixes beets can import, used to size the progress counter up front.
 _AUDIO_SUFFIXES = frozenset(f".{ext}" for ext in mediafile.TYPES)
@@ -54,33 +46,57 @@ def _count_audio_files(paths: list[Path]) -> int:
 class UpbeetImportSession(importer.ImportSession):
     """Bridge between beets' blocking ImportSession and NiceGUI's event loop.
 
-    The importer calls ``choose_item`` or ``choose_match`` from a worker thread.
-    We push the task onto ``to_ui`` and block on ``from_ui`` until the user
-    makes a choice.
+    The importer calls ``choose_item``, ``choose_match`` or
+    ``get_duplicate_action`` from a worker thread. Each one publishes what it
+    asks as ``prompt`` and blocks until ``answer`` or ``abort`` is called. The
+    session's state is plain attributes, so every open page can render the
+    same prompt, and a page that loads mid-import picks it up.
+
+    Attributes:
+        prompt: What the importer is waiting on, or None while it works.
+        total: Audio files found up front, for the progress counter.
+        tagged: Tracks resolved so far, whether imported or skipped.
+        error: What ended the session, if it failed.
+        aborted: Whether the user stopped the session.
+        finished: Set by the runner once the session is over, however it ended.
     """
 
-    def __init__(
-        self,
-        lib: Library,
-        paths: list[Path],
-        to_ui: queue.Queue[ToUi],
-        from_ui: queue.Queue[FromUi],
-        genres: str = "",
-    ) -> None:
+    def __init__(self, lib: Library, paths: list[Path], genres: str = "") -> None:
         super().__init__(
             lib=lib,
             paths=[bytestring_path(p) for p in paths],
             query=None,
             loghandler=None,
         )
-        self.to_ui = to_ui
-        self.from_ui = from_ui
         self.genres = genres
         self._applied_genres: str | None = None
-        # Progress counters read by the UI poll loop. ``total`` is the files
-        # found up front; ``tagged`` counts the tracks resolved so far.
+        self.prompt: Prompt | None = None
         self.total = _count_audio_files(paths)
         self.tagged = 0
+        self.error: Exception | None = None
+        self.aborted = False
+        self.finished = False
+        # A Decision answers the prompt; None unwinds the session.
+        self._replies: queue.Queue[Decision | None] = queue.Queue()
+        self._lock = threading.Lock()
+
+    def answer(self, prompt: Prompt, choice: Choice, genres: str) -> bool:
+        """Answer ``prompt``; False if the importer is not waiting on it.
+
+        Two pages can show the same prompt, and only the first answer counts.
+        """
+        with self._lock:
+            if self.prompt is not prompt:
+                return False
+            self.prompt = None
+        logger.info("Import choice: {}", choice)
+        self._replies.put(Decision(choice, genres))
+        return True
+
+    def abort(self) -> None:
+        """Unwind the session at the prompt it is on, or at the next one."""
+        logger.info("Import abort requested")
+        self._replies.put(None)
 
     def _set_genres(self, genres: str) -> None:
         """Make ``genres`` the value beets writes onto items it imports next.
@@ -99,15 +115,16 @@ class UpbeetImportSession(importer.ImportSession):
             {"genres": genres} if genres.strip() else {}
         )
 
-    def _wait_for_choice(self) -> Decision:
-        """Block until the UI answers, translating ``ABORT`` into an unwind."""
-        reply = self.from_ui.get()
-        if isinstance(reply, Abort):
-            logger.info("Import aborted while waiting for a choice")
+    def _ask(self, prompt: Prompt) -> Choice:
+        """Publish ``prompt`` and block until it is answered or the session aborted."""
+        self.prompt = prompt
+        reply = self._replies.get()
+        self.prompt = None
+        if reply is None:
+            self.aborted = True
             raise importer.ImportAbortError
-        logger.debug("Received choice from UI: {}", reply.choice)
         self._set_genres(reply.genres)
-        return reply
+        return reply.choice
 
     def choose_item(
         self, task: importer.SingletonImportTask
@@ -118,10 +135,7 @@ class UpbeetImportSession(importer.ImportSession):
             task.item.title,
             len(task.candidates or []),
         )
-        self.to_ui.put(ChoicePrompt(task))
-        choice = self._wait_for_choice().choice
-        # Reached only when the reply is not ABORT (that raises), so every
-        # resolved track counts once, whether imported, edited, or skipped.
+        choice = self._ask(ChoicePrompt(task))
         self.tagged += 1
         return choice
 
@@ -133,8 +147,7 @@ class UpbeetImportSession(importer.ImportSession):
             len(task.items),
             len(task.candidates or []),
         )
-        self.to_ui.put(ChoicePrompt(task))
-        choice = self._wait_for_choice().choice
+        choice = self._ask(ChoicePrompt(task))
         # "Import as tracks" re-queues every file as a singleton, which count
         # themselves as they are answered.
         if choice is not importer.Action.TRACKS:
@@ -147,8 +160,7 @@ class UpbeetImportSession(importer.ImportSession):
         found_duplicates: list[object],
     ) -> importer.DuplicateAction:
         logger.info("Duplicate detected for {}", displayable_path(task.paths))
-        self.to_ui.put(DuplicatePrompt(task))
-        action = self._wait_for_choice().choice
+        action = self._ask(DuplicatePrompt(task))
         if action is importer.DuplicateAction.MERGE:
             # beets re-queues the new files together with the library's copies
             # as one task, which choose_match counts from scratch.
@@ -160,19 +172,14 @@ class UpbeetImportSession(importer.ImportSession):
         return False
 
     def run(self) -> None:
-        """Run the session, reporting failure then completion on ``to_ui``.
+        """Run the session, keeping a failure as ``error`` instead of raising.
 
         beets swallows ``ImportAbortError`` inside its own ``run``, so an abort
-        arrives at the UI as an ordinary completion.
+        ends here as an ordinary return with ``aborted`` set.
         """
-        logger.info("Import session run() started")
         self._set_genres(self.genres)
         try:
             super().run()
         except Exception as exc:  # noqa: BLE001 - surfaced to the browser
             logger.exception("Import session failed")
-            self.to_ui.put(Failed(exc))
-        else:
-            logger.info("Import session run() finished")
-        finally:
-            self.to_ui.put(Finished())
+            self.error = exc

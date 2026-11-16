@@ -8,7 +8,6 @@ the session runs.
 from __future__ import annotations
 
 import os
-import queue
 import sys
 import threading
 import time
@@ -20,12 +19,10 @@ from beets import importer, plugins
 from beets.library import Library
 
 from upbeet.importing.messages import (
-    ABORT,
     ChoicePrompt,
     Decision,
     DuplicatePrompt,
-    Failed,
-    Finished,
+    Prompt,
 )
 from upbeet.importing.overrides import import_config
 from upbeet.importing.session import UpbeetImportSession, _count_audio_files
@@ -72,29 +69,34 @@ def _run_session(
     singletons: bool = True,
     autotag: bool = False,
     on_duplicate: importer.DuplicateAction = importer.DuplicateAction.SKIP,
-) -> list[object]:
-    """Run the session, answering every prompt until it reports completion.
+) -> list[Prompt]:
+    """Run the session, answering every prompt until it returns.
 
-    Returns every message the session put on ``to_ui``, in order.
+    Returns every prompt the session published, in order.
     """
-    seen: list[object] = []
+    seen: list[Prompt] = []
+    done = threading.Event()
 
     def answering_thread() -> None:
-        while True:
-            message = session.to_ui.get()
-            seen.append(message)
-            if isinstance(message, Finished):
-                return
-            if isinstance(message, DuplicatePrompt):
-                session.from_ui.put(Decision(on_duplicate))
-            elif isinstance(message, ChoicePrompt):
-                session.from_ui.put(answer(message))
+        while not done.is_set():
+            prompt = session.prompt
+            if prompt is None:
+                time.sleep(0.005)
+                continue
+            seen.append(prompt)
+            if isinstance(prompt, DuplicatePrompt):
+                session.answer(prompt, on_duplicate, "")
+            else:
+                decision = answer(prompt)
+                session.answer(prompt, decision.choice, decision.genres)
 
     thread = threading.Thread(target=answering_thread, daemon=True)
     thread.start()
     with import_config(singletons=singletons, autotag=autotag):
         session.run()
+    done.set()
     thread.join(timeout=2)
+    assert session.error is None
     return seen
 
 
@@ -129,7 +131,7 @@ def test_stubbed_import_as_is(tmp_path: Path) -> None:
                 sys.stderr.write(f"query failed: {exc}\n")
             time.sleep(0.05)
 
-    session = UpbeetImportSession(lib, [inbox_dir], queue.Queue(), queue.Queue())
+    session = UpbeetImportSession(lib, [inbox_dir])
 
     query = threading.Thread(target=query_thread, daemon=True)
     query.start()
@@ -154,9 +156,7 @@ def test_genres_follow_the_field_at_each_answer(tmp_path: Path) -> None:
         title = prompt.task.item.title
         return Decision(importer.Action.ASIS, genres_by_title[title])
 
-    session = UpbeetImportSession(
-        lib, [inbox_dir], queue.Queue(), queue.Queue(), genres="Initial"
-    )
+    session = UpbeetImportSession(lib, [inbox_dir], genres="Initial")
     _run_session(session, answer, autotag=True)
 
     imported = {item.title: item.genres for item in lib.items("")}
@@ -176,7 +176,7 @@ def test_album_import_asks_once_per_folder(tmp_path: Path) -> None:
             album="Brighter Days",
         )
 
-    session = UpbeetImportSession(lib, [inbox_dir], queue.Queue(), queue.Queue())
+    session = UpbeetImportSession(lib, [inbox_dir])
     assert session.total == 2
     seen = _run_session(session, _asis, singletons=False, autotag=True)
 
@@ -203,7 +203,7 @@ def test_album_as_tracks_asks_about_each_file(tmp_path: Path) -> None:
             return Decision(importer.Action.ASIS)
         return Decision(importer.Action.TRACKS)
 
-    session = UpbeetImportSession(lib, [inbox_dir], queue.Queue(), queue.Queue())
+    session = UpbeetImportSession(lib, [inbox_dir])
     seen = _run_session(session, answer, singletons=False, autotag=True)
 
     prompts = [m for m in seen if isinstance(m, ChoicePrompt)]
@@ -215,33 +215,41 @@ def test_album_as_tracks_asks_about_each_file(tmp_path: Path) -> None:
 
 
 @needs_ffmpeg
-def test_abort_unwinds_the_session_and_reports_finished(tmp_path: Path) -> None:
+def test_abort_unwinds_the_session_without_an_error(tmp_path: Path) -> None:
     lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
     make_tagged_mp3(inbox_dir / "One.mp3", artist="Artist", title="One")
 
-    session = UpbeetImportSession(lib, [inbox_dir], queue.Queue(), queue.Queue())
-    messages: list[object] = []
-
-    def abort_on_first_prompt() -> None:
-        while True:
-            message = session.to_ui.get()
-            messages.append(message)
-            if isinstance(message, ChoicePrompt):
-                session.from_ui.put(ABORT)
-            if isinstance(message, Finished):
-                return
-
-    thread = threading.Thread(target=abort_on_first_prompt, daemon=True)
-    thread.start()
+    session = UpbeetImportSession(lib, [inbox_dir])
+    # Queued before the first prompt, so it is taken at that prompt.
+    session.abort()
     with import_config(singletons=True, autotag=True):
         session.run()
-    thread.join(timeout=2)
 
-    assert isinstance(messages[-1], Finished)
     # An abort is a normal end, not a failure.
-    assert not any(isinstance(message, Failed) for message in messages)
+    assert session.aborted
+    assert session.error is None
+    assert session.prompt is None
     assert list(lib.items("")) == []
     assert (inbox_dir / "One.mp3").exists()
+
+
+@needs_ffmpeg
+def test_only_the_pending_prompt_can_be_answered(tmp_path: Path) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    make_tagged_mp3(inbox_dir / "One.mp3", artist="Artist", title="One")
+
+    session = UpbeetImportSession(lib, [inbox_dir])
+    answered: list[bool] = []
+
+    def answer(prompt: ChoicePrompt) -> Decision:
+        stale = ChoicePrompt(prompt.task)
+        answered.append(session.answer(stale, importer.Action.SKIP, ""))
+        return Decision(importer.Action.ASIS)
+
+    _run_session(session, answer, autotag=True)
+
+    assert answered == [False]
+    assert len(list(lib.items(""))) == 1
 
 
 @needs_ffmpeg
@@ -269,7 +277,7 @@ def test_genres_reach_the_file_only_when_asked_for(tmp_path: Path) -> None:
         genres = "" if prompt.task.item.title == "Plain" else "Rock"
         return Decision(importer.Action.ASIS, genres)
 
-    session = UpbeetImportSession(lib, [inbox_dir], queue.Queue(), queue.Queue())
+    session = UpbeetImportSession(lib, [inbox_dir])
     _run_session(session, answer, autotag=True)
 
     on_disk = {
@@ -290,9 +298,7 @@ def test_genres_reach_file_tags_without_autotag(tmp_path: Path) -> None:
     lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
     make_tagged_mp3(inbox_dir / "One.mp3", artist="Alice", title="One")
 
-    session = UpbeetImportSession(
-        lib, [inbox_dir], queue.Queue(), queue.Queue(), genres="Rock; Jazz"
-    )
+    session = UpbeetImportSession(lib, [inbox_dir], genres="Rock; Jazz")
     _run_session(session, _asis, autotag=False)
 
     (item,) = lib.items("")
@@ -310,9 +316,7 @@ def test_merging_a_duplicate_counts_each_file_once(tmp_path: Path) -> None:
             title=title,
             album="Brighter Days",
         )
-    first = UpbeetImportSession(
-        lib, [inbox_dir / "first"], queue.Queue(), queue.Queue()
-    )
+    first = UpbeetImportSession(lib, [inbox_dir / "first"])
     _run_session(first, _asis, singletons=False, autotag=True)
 
     make_tagged_mp3(
@@ -321,9 +325,7 @@ def test_merging_a_duplicate_counts_each_file_once(tmp_path: Path) -> None:
         title="Storm",
         album="Brighter Days",
     )
-    second = UpbeetImportSession(
-        lib, [inbox_dir / "second"], queue.Queue(), queue.Queue()
-    )
+    second = UpbeetImportSession(lib, [inbox_dir / "second"])
     _run_session(
         second,
         _asis,

@@ -2,7 +2,7 @@
 
 ## What Upbeet does
 
-Upbeet runs a real beets `ImportSession` inside the same process as the NiceGUI web interface. When the importer needs a decision, it puts the task on a thread-safe queue and blocks. A NiceGUI timer polls that queue and renders the diff view. The user's choice goes back on a second queue, unblocking the importer.
+Upbeet runs a real beets `ImportSession` inside the same process as the NiceGUI web interface. When the importer needs a decision, it publishes the task as the session's pending prompt and blocks. A NiceGUI timer on each open page reads the session and renders the prompt. The user's answer unblocks the importer.
 
 This avoids:
 
@@ -18,6 +18,8 @@ Other web front-ends for beets rebuild parts of the import pipeline or run beets
 
 ## How the two sides talk
 
-The importer thread puts one message at a time on `to_ui`: a prompt for a track or an album, a duplicate prompt, a failure, or the end of the session. The page answers on `from_ui` with the choice and the Genres value as it reads at that moment, or with a request to stop. All of these are small dataclasses in `upbeet/importing/messages.py`.
+The session object holds everything a page needs as plain attributes: the prompt the importer is waiting on (a track, an album, or a duplicate), the progress counters, and how the session ended. The page answers with `session.answer(prompt, choice, genres)`, passing the Genres value as it reads at that moment, or stops the run with `session.abort()`. The prompt and answer types are small dataclasses in `upbeet/importing/messages.py`.
+
+Because the prompt is state and not a message, a page that is reloaded or opened on another device mid-import shows the same prompt. The session only accepts an answer to the prompt it is waiting on, so a second answer from another page is ignored. Closing the browser does not stop an import: it waits at its prompt until a page answers or stops it.
 
 beets reads its import settings from one global config while a session runs, so there can be only one session at a time and only the importer thread changes that config. `ImportRunner` enforces the first rule and `import_config` restores the settings when the session ends. Genres reach beets through the same config, written as each answer arrives, in the stage that applies the choice. That is why a correction applies from the next answered track on.

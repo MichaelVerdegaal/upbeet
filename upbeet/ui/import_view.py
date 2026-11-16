@@ -3,28 +3,16 @@
 from __future__ import annotations
 
 import os
-import queue
 from pathlib import Path
 
 from loguru import logger
 from nicegui import ui
 
 from ..folders import folder_suggestions, source_root
-from ..importing.messages import (
-    Abort,
-    ChoicePrompt,
-    Decision,
-    DuplicatePrompt,
-    Failed,
-    Finished,
-)
+from ..importing.messages import Choice, ChoicePrompt, DuplicatePrompt, Prompt
 from ..importing.session import UpbeetImportSession
 from ..services import Services
-from .import_prompt import (
-    Choice,
-    render_choice_prompt,
-    render_duplicate_prompt,
-)
+from .import_prompt import render_choice_prompt, render_duplicate_prompt
 
 _POLL_INTERVAL = 0.1
 
@@ -43,15 +31,9 @@ class ImportPanel:
     def __init__(self, services: Services) -> None:
         self.services = services
         self.root = source_root()
-        # The runner drops its reference to the session as soon as run()
-        # returns, so the panel holds on to it until the Finished message has
-        # been drained.
-        self.tracked: UpbeetImportSession | None = None
-        # The last session this panel saw end, so it is not attached to again
-        # while the runner is still winding it down.
-        self._finished: UpbeetImportSession | None = None
-        self.failed = False
-        self.ticks = 0
+        self._running = False
+        # The prompt on screen, so a poll tick only renders a new one.
+        self._shown: Prompt | None = None
         self._build()
         ui.timer(interval=_POLL_INTERVAL, callback=self._poll)
 
@@ -86,7 +68,16 @@ class ImportPanel:
             "whole import."
         )
 
-        self.start_button = ui.button("Start import", on_click=self._start)
+        with ui.row().classes("items-center"):
+            self.start_button = ui.button("Start import", on_click=self._start)
+            self.stop_button = ui.button(
+                "Stop import", on_click=self._stop, color="negative"
+            ).props("flat")
+            self.stop_button.tooltip(
+                "Stop the whole import. It ends at the prompt that is showing, or "
+                "at the next one."
+            )
+            self.stop_button.set_visibility(False)
         self.status = ui.label("No active import session.")
         self.counts = ui.label("").classes("text-caption")
         self.prompt_container = ui.column().classes("w-full")
@@ -134,9 +125,13 @@ class ImportPanel:
         Genres stays open while there are prompts to read it at, which is only
         so with Autotag on.
         """
+        self._running = running
         for control in (self.path, self.mode, self.autotag, self.start_button):
             control.set_enabled(not running)
         self.genres.set_enabled(not running or bool(self.autotag.value))
+        self.stop_button.set_visibility(running)
+        if running:
+            self.status.set_text("Import running...")
 
     def _refresh_suggestions(self) -> None:
         """Refresh the inputs once an import has added items.
@@ -162,7 +157,7 @@ class ImportPanel:
             ui.notify(f"Path does not exist: {path}", type="negative")
             return
         try:
-            session = self.services.imports.start(
+            self.services.imports.start(
                 [path],
                 singletons=self.mode.value == "tracks",
                 autotag=self.autotag.value,
@@ -172,94 +167,60 @@ class ImportPanel:
             logger.exception("Failed to start import")
             ui.notify(f"Failed to start import: {exc}", type="negative")
             return
-        # Track the session from here, not from the first poll tick that sees
-        # it: an import with nothing to ask can end before that tick.
-        self.tracked, self.failed = session, False
-        self.status.set_text("Import running...")
         self._set_running(True)
+
+    def _stop(self) -> None:
+        session = self.services.imports.session
+        if session is not None:
+            session.abort()
+            self.status.set_text("Stopping...")
 
     def _finish(self, session: UpbeetImportSession) -> None:
         """Unlock the form and refresh what the import changed."""
-        self.tracked, self._finished = None, session
         self._set_running(False)
+        self._show_prompt(session, None)
         self._refresh_suggestions()
-        if not self.failed:
-            self.status.set_text("Import finished.")
-        self.prompt_container.clear()
-
-    def _answer(self, session: UpbeetImportSession, choice: Choice) -> None:
-        """Send the user's choice to the importer and take the prompt away."""
-        logger.info("Import choice sent from UI: {}", choice)
-        if isinstance(choice, Abort):
-            session.from_ui.put(choice)
+        if session.error is not None:
+            self.status.set_text(f"Import failed: {session.error}")
+            ui.notify(f"Import failed: {session.error}", type="negative")
+        elif session.aborted:
+            self.status.set_text("Import stopped.")
         else:
-            session.from_ui.put(Decision(choice, self.genres.value or ""))
+            self.status.set_text("Import finished.")
+
+    def _show_prompt(self, session: UpbeetImportSession, prompt: Prompt | None) -> None:
+        self._shown = prompt
         self.prompt_container.clear()
-
-    def _poll(self) -> None:
-        # If "import running" never turns into a prompt, the first suspect is a
-        # dead poll loop. The first-tick line proves it started; the periodic
-        # heartbeat (DEBUG) proves it is still ticking, and whether it can see
-        # the running session at all.
-        self.ticks += 1
-        current = self.services.imports.current
-        if self.ticks == 1:
-            logger.info("Import poll loop started")
-        elif self.ticks % 100 == 0:
-            logger.debug(
-                "Import poll alive (tick {}, session={})",
-                self.ticks,
-                "yes" if current is not None else "no",
-            )
-
-        if current is self._finished:
-            current = None
-        session = current or self.tracked
-        if session is None:
-            return
-        if session is not self.tracked:
-            # Another page started this session. Its Genres are the ones to
-            # keep, not this page's empty field.
-            self.tracked, self.failed = session, False
-            self.genres.set_value(session.genres)
-            self.status.set_text("Import running...")
-            self._set_running(True)
-            logger.info(
-                "Import poll attached to session (to_ui qsize={})",
-                session.to_ui.qsize(),
-            )
-
-        # Refresh the progress line every tick so it follows the worker's
-        # counter without waiting for the next prompt to arrive.
-        self.counts.set_text(_format_counts(session))
-
-        try:
-            message = session.to_ui.get_nowait()
-        except queue.Empty:
-            # Finished is queued before the runner lets go of a session, so an
-            # empty queue behind a session the runner no longer reports (read
-            # at the top of this tick) means another page took the message.
-            if current is not session:
-                self._finish(session)
-            return
-
-        logger.info("Import poll received {}", type(message).__name__)
 
         def answer(choice: Choice) -> None:
-            self._answer(session, choice)
+            if not session.answer(prompt, choice, self.genres.value or ""):
+                ui.notify("This prompt was already answered.", type="warning")
+            self._show_prompt(session, None)
 
-        match message:
-            case Failed(error=error):
-                self.failed = True
-                self.status.set_text(f"Import failed: {error}")
-                ui.notify(f"Import failed: {error}", type="negative")
-                self.prompt_container.clear()
-            case Finished():
-                self._finish(session)
+        match prompt:
             case DuplicatePrompt(task=task):
                 render_duplicate_prompt(self.prompt_container, task, answer)
             case ChoicePrompt(task=task):
                 render_choice_prompt(self.prompt_container, self.services, task, answer)
+
+    def _poll(self) -> None:
+        """Bring the page in line with the session's state."""
+        session = self.services.imports.session
+        if session is None:
+            return
+        if not session.finished and not self._running:
+            # Started from another page, or before this one loaded. Its Genres
+            # are the ones to keep, not this page's empty field.
+            self.genres.set_value(session.genres)
+            self._set_running(True)
+        if not self._running:
+            return
+
+        self.counts.set_text(_format_counts(session))
+        if session.finished:
+            self._finish(session)
+        elif session.prompt is not self._shown:
+            self._show_prompt(session, session.prompt)
 
 
 def import_view(services: Services) -> None:
