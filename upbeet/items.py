@@ -38,6 +38,9 @@ MULTI_FIELDS = ("artists", "albumartists", "genres")
 # natural display join ("P Money & JME & Wiley").
 DERIVED_SINGULARS = {"artists": "artist", "albumartists": "albumartist"}
 
+# The genre filter's entry for tracks that have no genre.
+NO_GENRE = "(no genre)"
+
 # Labels for the fields whose capitalized name reads badly.
 _LABELS = {
     "id": "ID",
@@ -154,26 +157,22 @@ def query_rows(lib: Library, query: str) -> list[dict[str, object]]:
 
 
 def filter_rows(
-    rows: list[dict[str, object]],
-    genres: list[str] | None,
-    no_genre: bool,
+    rows: list[dict[str, object]], genres: list[str]
 ) -> list[dict[str, object]]:
-    """Narrow the displayed rows by genre.
+    """Keep the rows that have any of ``genres``; an empty list keeps everything.
 
-    When ``no_genre`` is set, keep only rows with no genre at all (so the
-    untagged songs can be picked out and given one). That mode wins over
-    ``genres``: a row can't both lack a genre and match one that's been chosen.
-    Otherwise, with ``genres`` chosen, keep rows sharing any of them; an empty
-    ``genres`` keeps everything.
+    ``NO_GENRE`` stands for rows with no genre at all, so the untagged songs
+    can be picked out, on their own or together with some genres.
     """
-    if no_genre:
-        return [row for row in rows if not split_multi("genres", row["genres"])]
-    selected = set(genres or [])
-    if selected:
-        return [
-            row for row in rows if selected & set(split_multi("genres", row["genres"]))
-        ]
-    return rows
+    if not genres:
+        return rows
+    wanted = set(genres)
+
+    def matches(row: dict[str, object]) -> bool:
+        row_genres = split_multi("genres", row["genres"])
+        return bool(wanted & set(row_genres)) or (NO_GENRE in wanted and not row_genres)
+
+    return [row for row in rows if matches(row)]
 
 
 def save_item(lib: Library, item_id: int, changes: dict[str, str]) -> None:

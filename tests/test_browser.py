@@ -9,6 +9,7 @@ from beets.dbcore.query import InvalidQueryError
 from beets.library import Item, Library
 
 from upbeet.browser import LibraryBrowser
+from upbeet.items import NO_GENRE
 
 from .helpers import bootstrap_temp_library
 
@@ -45,12 +46,10 @@ def test_reload_applies_query_and_filters(lib: Library) -> None:
     browser.reload()
     assert _titles(browser) == ["Bravo", "Charlie"]
 
-    browser.genres = ["Rock"]
-    browser.no_genre = True
+    browser.genres = [NO_GENRE]
     browser.reload()
     assert _titles(browser) == ["alpha", "Echo"]
 
-    browser.no_genre = False
     browser.genres = []
     browser.query = "title:Delta"
     browser.reload()
@@ -177,7 +176,7 @@ def test_reload_after_an_item_leaves_the_result_stays_on_the_same_position(
     lib: Library,
 ) -> None:
     browser = LibraryBrowser(lib)
-    browser.no_genre = True
+    browser.genres = [NO_GENRE]
     browser.reload()
     assert _titles(browser) == ["alpha", "Echo"]
     browser.move(1)
