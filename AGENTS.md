@@ -61,7 +61,7 @@ UI tests run the real page in-process with nicegui's test client, no browser and
 no server: `ui.run(root=lambda: build_ui(services))` under `nicegui.testing`. See
 `tests/conftest.py` for the `user` and `temp_library` fixtures (`temp_library` is
 the `Services` around a throwaway library) and `tests/test_import_view.py` for
-the interactive-import poll loop.
+the import page, which stubs the session the page polls.
 
 The client has no Vue, so a table's `rowClick` and `request` events do not fire
 by themselves and table rows are not text on the page. Read the rows from the
