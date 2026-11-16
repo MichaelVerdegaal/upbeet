@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from beets import importer
+from beets.autotag import Distance, TrackInfo, TrackMatch
 from beets.library import Item
 from nicegui import ui
 from nicegui.testing import User
@@ -93,8 +94,8 @@ async def test_prompt_renders_and_choice_routes_back(
     session.prompt = ChoicePrompt(_track_task("FACE 2 FACE", "BAD BOOMBOX"))
 
     await user.open("/")
-    await user.should_see("Current file", retries=50)
-    await user.should_see("No candidates")
+    await user.should_see("FACE 2 FACE - BAD BOOMBOX", retries=50)
+    await user.should_see("No matches found.")
     await user.should_see("Import as-is")
 
     user.find("Import as-is").click()
@@ -168,7 +169,7 @@ async def test_album_prompt_offers_tracks_and_edits_every_track(
     session.prompt = ChoicePrompt(task)
 
     await user.open("/")
-    await user.should_see("Current album", retries=50)
+    await user.should_see("Alice - Brighter Days (2 tracks)", retries=50)
     await user.should_see("2 tracks in Brighter Days")
     await user.should_see("Import as tracks")
 
@@ -198,7 +199,7 @@ async def test_duplicate_prompt_lists_every_resolution_but_ask(
     session.prompt = DuplicatePrompt(_track_task("FACE 2 FACE", "BAD BOOMBOX"))
 
     await user.open("/")
-    await user.should_see("Duplicate detected", retries=50)
+    await user.should_see("Already in the library", retries=50)
     for action in importer.DuplicateAction:
         if action is importer.DuplicateAction.ASK:
             await user.should_not_see(action.text)
@@ -216,23 +217,27 @@ async def test_counts_show_tagged_and_remaining(
     session.tagged = 2
 
     await user.open("/")
-    await user.should_see("Tagged this session: 2", retries=50)
-    await user.should_see("Remaining: 3")
+    await user.should_see("2 of 5 tracks done", retries=50)
+    assert user.find(kind=ui.linear_progress).elements.pop().value == 0.4
 
 
 async def test_completion_reports_finished(user: User, session: _StubSession) -> None:
+    session.total = session.tagged = 3
     await user.open("/")
-    await user.should_see("Import running...", retries=50)
+    await user.should_see("Import running", retries=50)
+    await user.should_see("Working: looking up matches", retries=50)
 
     session.finished = True
-    await user.should_see("Import finished.", retries=50)
+    await user.should_see("Import finished. 3 of 3 tracks done.", retries=50)
+    await user.should_see("Start import")
+    await user.should_not_see("Working: looking up matches")
 
 
 async def test_failure_is_reported_instead_of_completion(
     user: User, session: _StubSession
 ) -> None:
     await user.open("/")
-    await user.should_see("Import running...", retries=50)
+    await user.should_see("Import running", retries=50)
 
     session.error = RuntimeError("boom")
     session.finished = True
@@ -247,10 +252,10 @@ async def test_page_opened_mid_import_shows_the_pending_prompt(
     session.genres = "Techno"
 
     await user.open("/")
-    await user.should_see("Current file", retries=50)
+    await user.should_see("FACE 2 FACE - BAD BOOMBOX", retries=50)
     # A second page sees the same prompt, not an empty "running" screen.
     await user.open("/")
-    await user.should_see("Current file", retries=50)
+    await user.should_see("FACE 2 FACE - BAD BOOMBOX", retries=50)
     assert _input(user, "Genres").value == "Techno"
 
 
@@ -260,7 +265,8 @@ async def test_finished_session_from_before_the_page_loaded_is_not_reported(
     session.finished = True
 
     await user.open("/")
-    await user.should_see("No active import session.", retries=50)
+    await user.should_see("Start import", retries=50)
+    await user.should_not_see("Import finished.")
 
 
 def test_describe_task_names_singletons_and_albums() -> None:
@@ -298,14 +304,13 @@ async def test_start_import_without_autotag_runs_to_the_end(
     await user.should_see("Import finished.", retries=100)
     item = temp_library.lib.items("").get()
     assert (item.title, item.genres) == ("One", ["Rock", "Jazz"])
-    # The folder moved out of the inbox, and the form is usable again.
+    # The folder moved out of the inbox, and the form is back.
     assert not (inbox / "set" / "One.mp3").exists()
-    start = user.find("Start import").elements.pop()
-    assert start.enabled
+    await user.should_see("Start import")
 
 
 @needs_ffmpeg
-async def test_albums_mode_asks_once_and_locks_the_run_settings(
+async def test_albums_mode_asks_once_and_hides_the_run_settings(
     temp_library: Services, user: User, tmp_path: Path
 ) -> None:
     inbox = tmp_path / "music" / "_inbox"
@@ -322,13 +327,12 @@ async def test_albums_mode_asks_once_and_locks_the_run_settings(
     user.find(kind=ui.toggle).elements.pop().set_value("albums")
     user.find("Start import").click()
 
-    await user.should_see("Current album", retries=100)
-    await user.should_see("2 tracks in Days")
-    # Genres can still change mid-run; the settings that cannot, are locked.
-    assert not user.find("Start import").elements.pop().enabled
-    assert not user.find(kind=ui.checkbox, content="Autotag").elements.pop().enabled
-    assert not user.find(kind=ui.toggle).elements.pop().enabled
-    assert not user.find(kind=ui.select, content="Source folder").elements.pop().enabled
+    await user.should_see("2 tracks in Days", retries=100)
+    # Genres can still change mid-run; the settings that cannot, are put away.
+    await user.should_not_see("Start import")
+    await user.should_not_see("Autotag")
+    await user.should_not_see(kind=ui.toggle)
+    await user.should_not_see("Source folder")
     assert _input(user, "Genres").enabled
 
     _input(user, "Genres").set_value("Ambient")
@@ -363,7 +367,7 @@ async def test_import_that_ends_before_the_first_poll_still_unlocks_the_form(
     user.find("Start import").click()
 
     await user.should_see("Import finished.", retries=100)
-    assert user.find("Start import").elements.pop().enabled
+    await user.should_see("Start import")
     assert temp_library.imports.session.finished
 
 
@@ -373,3 +377,23 @@ async def test_start_needs_a_source_folder(temp_library: Services, user: User) -
 
     await user.should_see("Pick a source folder first.")
     assert temp_library.imports.session is None
+
+
+async def test_candidate_shows_similarity_and_applies(
+    user: User, session: _StubSession
+) -> None:
+    task = _track_task("Burial", "archangel")
+    distance = Distance()
+    distance.add("track_title", 0.5)
+    info = TrackInfo(title="Archangel", artist="Burial", album="Untrue")
+    candidate = TrackMatch(distance, info, task.item)
+    task.candidates = [candidate]
+    session.prompt = ChoicePrompt(task)
+
+    await user.open("/")
+    await user.should_see("Burial - Archangel", retries=50)
+    await user.should_see(f"{round((1 - distance.distance) * 100)}% match")
+    await user.should_see("Album: Untrue  ·  Differs in: track_title")
+
+    user.find("Apply").click()
+    assert session.answers[0].choice is candidate

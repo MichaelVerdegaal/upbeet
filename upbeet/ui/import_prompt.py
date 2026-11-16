@@ -1,8 +1,7 @@
 """The prompts the import view shows while the importer waits for an answer.
 
 Each render function fills a container with one prompt and reports the user's
-choice through ``answer``. The view turns that into a reply for the importer
-thread, so nothing here touches a queue.
+choice through ``answer``. The view passes that on to the session.
 """
 
 from __future__ import annotations
@@ -12,8 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from beets import importer
-from beets.autotag import AlbumMatch, Distance, TrackMatch
-from beets.library import Item
+from beets.autotag import AlbumMatch, TrackMatch
 from nicegui import ui
 
 from ..importing.messages import Choice
@@ -31,222 +29,70 @@ _ALBUM_EDIT_FIELDS = ("albumartists", "album", "year")
 # ASK is the "prompt the user" default, not a resolution: beets has no handler
 # for it, so choosing it would silently mean "keep all". Its own CLI drops it
 # the same way, via DuplicateAction.strict_options().
-_DUPLICATE_ACTIONS = tuple(
-    action
-    for action in importer.DuplicateAction
-    if action is not importer.DuplicateAction.ASK
-)
+_DUPLICATE_HELP = {
+    importer.DuplicateAction.SKIP: "Do not import it. The library keeps what it has.",
+    importer.DuplicateAction.KEEP: "Import it next to what the library has.",
+    importer.DuplicateAction.REMOVE: "Import it and remove the library's copy.",
+    importer.DuplicateAction.MERGE: (
+        "Put the new files and the library's copy together as one album."
+    ),
+}
+
+
+def _is_album(task: importer.ImportTask) -> bool:
+    return not isinstance(task, importer.SingletonImportTask)
 
 
 def describe_task(task: importer.ImportTask) -> str:
     """A one-line name for what the importer is asking about."""
-    if isinstance(task, importer.SingletonImportTask):
+    if not _is_album(task):
         return f"{task.item.artist} - {task.item.title}"
-    artist, album = _album_names(task)
+    # beets fills ``cur_artist`` and ``cur_album`` in when it looks candidates
+    # up, which an import without Autotag never does, so fall back to the tags
+    # of the first file.
+    first = task.items[0]
+    artist = task.cur_artist or first.albumartist or first.artist or ""
+    album = task.cur_album or first.album or ""
     return f"{artist} - {album} ({len(task.items)} tracks)"
 
 
-def _album_names(task: importer.ImportTask) -> tuple[str, str]:
-    """The artist and album a folder goes by.
-
-    beets fills ``cur_artist`` and ``cur_album`` in when it looks candidates
-    up, which an import without Autotag never does, so fall back to the tags of
-    the first file.
-    """
-    first = task.items[0]
-    artist = task.cur_artist or first.albumartist or first.artist
-    return artist or "", task.cur_album or first.album or ""
+def _describe_source(task: importer.ImportTask) -> str:
+    """Where the task's files are, so the user can tell which ones they are."""
+    if _is_album(task):
+        folder = Path(os.fsdecode(task.paths[0])).name
+        return f"{len(task.items)} tracks in {folder}"
+    album = f"  ·  Album: {task.item.album}" if task.item.album else ""
+    return f"{Path(os.fsdecode(task.item.path)).name}{album}"
 
 
-def _format_distance(distance: Distance) -> str:
-    penalties = "; ".join(f"{key}: {value:.2f}" for key, value in distance.items())
-    return penalties or "No penalties"
-
-
-def _render_track_candidate(candidate: TrackMatch, index: int, answer: Answer) -> None:
+def _render_candidate(candidate: TrackMatch | AlbumMatch, answer: Answer) -> None:
+    """One match beets found, with how close it is and what it differs in."""
     info = candidate.info
-    with ui.card().classes("w-full"):
-        ui.label(f"Candidate {index + 1}: {info.artist} - {info.title}").classes(
-            "text-subtitle1"
-        )
-        ui.label(f"Album: {info.album or ''}")
-        ui.label(f"Distance: {candidate.distance.distance:.3f}")
-        ui.label(_format_distance(candidate.distance)).classes("text-caption")
-        ui.button("Apply", on_click=lambda: answer(candidate))
-
-
-def _render_album_candidate(candidate: AlbumMatch, index: int, answer: Answer) -> None:
-    info = candidate.info
-    with ui.card().classes("w-full"):
-        ui.label(f"Candidate {index + 1}: {info.artist} - {info.album}").classes(
-            "text-subtitle1"
-        )
-        year = f" ({info.year})" if info.year else ""
-        ui.label(f"{len(info.tracks)} tracks{year}")
-        ui.label(f"Distance: {candidate.distance.distance:.3f}")
-        ui.label(_format_distance(candidate.distance)).classes("text-caption")
+    details: list[str] = []
+    if isinstance(candidate, AlbumMatch):
+        name = info.album
+        details.append(f"{len(info.tracks)} tracks")
+        if info.year:
+            details.append(str(info.year))
         if candidate.extra_items:
-            ui.label(
-                f"{len(candidate.extra_items)} of your files have no matching track."
-            ).classes("text-caption")
+            details.append(f"{len(candidate.extra_items)} of your files unmatched")
         if candidate.extra_tracks:
-            ui.label(
-                f"{len(candidate.extra_tracks)} tracks of this album are missing "
-                "from your files."
-            ).classes("text-caption")
+            details.append(f"{len(candidate.extra_tracks)} tracks missing")
+    else:
+        name = info.title
+        if info.album:
+            details.append(f"Album: {info.album}")
+    differs = ", ".join(key for key, _ in candidate.distance.items())
+    if differs:
+        details.append(f"Differs in: {differs}")
+
+    similarity = round((1 - candidate.distance.distance) * 100)
+    with ui.row().classes("w-full items-center no-wrap q-py-xs"):
+        ui.badge(f"{similarity}% match").props("outline")
+        with ui.column().classes("grow gap-0"):
+            ui.label(f"{info.artist} - {name}")
+            ui.label("  ·  ".join(details)).classes("text-caption text-grey")
         ui.button("Apply", on_click=lambda: answer(candidate))
-
-
-def _render_edit_panel(
-    services: Services,
-    items: list[Item],
-    fields: tuple[str, ...],
-    display_names: tuple[str, ...],
-    caption: str,
-    open_by_default: bool,
-    answer: Answer,
-) -> None:
-    """Edit tags by hand, then import with them.
-
-    Editing the fields yourself, then importing as-is, is the way out when
-    autotag has nothing to offer. Open by default in that case, since the only
-    other options are import-untouched or skip-and-fix-later. The worker is
-    parked on its reply queue, so mutating the items here is safe: the queue
-    hand-off publishes the edits before the importer reads them back.
-    """
-    with ui.expansion("Edit tags yourself", icon="edit", value=open_by_default).classes(
-        "w-full"
-    ):
-        ui.label(caption).classes("text-caption")
-        inputs = build_editor_form(
-            services.suggestions, items[0], fields, display_names
-        )
-
-        def import_with_edits() -> None:
-            # Judged against the first item the form was filled from, so
-            # tracks that differ from each other keep their own values for
-            # every field left alone.
-            changes = changed_values(inputs, items[0])
-            for item in items:
-                apply_edits(item, changes)
-            # RETAG is "keep what is there but record these tags": unlike ASIS
-            # it writes the edited tags into the file.
-            answer(importer.Action.RETAG)
-
-        ui.button("Import with edits", on_click=import_with_edits)
-
-
-def render_track_prompt(
-    container: ui.element,
-    services: Services,
-    task: importer.SingletonImportTask,
-    answer: Answer,
-) -> None:
-    """Show one file with its candidates, an edit form, and the plain actions."""
-    container.clear()
-    with container:
-        item = task.item
-        ui.label("Current file").classes("text-h6")
-        ui.label(f"{item.artist} - {item.title}")
-        ui.label(f"Album: {item.album or ''}").classes("text-caption")
-        ui.label(Path(os.fsdecode(item.path)).name).classes("text-caption")
-
-        ui.label("Candidates").classes("text-subtitle1")
-        if task.candidates:
-            for index, candidate in enumerate(task.candidates):
-                _render_track_candidate(candidate, index, answer)
-        else:
-            ui.label("No candidates")
-
-        _render_edit_panel(
-            services,
-            [item],
-            _TRACK_EDIT_FIELDS,
-            ("artist", "albumartist"),
-            "Set the tags yourself, then import with your values. The display "
-            "names are filled in from Artists and Album artists.",
-            not task.candidates,
-            answer,
-        )
-
-        with ui.row().classes("q-gutter-sm"):
-            asis = ui.button(
-                "Import as-is", on_click=lambda: answer(importer.Action.ASIS)
-            )
-            asis.props("outline")
-            asis.tooltip(
-                "Add the file with its current tags. Genres, if filled in, are "
-                "added to them."
-            )
-            skip = ui.button(
-                "Skip", on_click=lambda: answer(importer.Action.SKIP), color="grey"
-            )
-            skip.props("flat")
-            skip.tooltip(
-                "Do not import this file. It stays where it is; move on to the "
-                "next one."
-            )
-
-
-def render_album_prompt(
-    container: ui.element,
-    services: Services,
-    task: importer.ImportTask,
-    answer: Answer,
-) -> None:
-    """Show one folder of tracks with album candidates and the plain actions."""
-    container.clear()
-    with container:
-        ui.label("Current album").classes("text-h6")
-        artist, album = _album_names(task)
-        ui.label(f"{artist} - {album}")
-        ui.label(
-            f"{len(task.items)} tracks in {Path(os.fsdecode(task.paths[0])).name}"
-        ).classes("text-caption")
-
-        ui.label("Candidates").classes("text-subtitle1")
-        if task.candidates:
-            for index, candidate in enumerate(task.candidates):
-                _render_album_candidate(candidate, index, answer)
-        else:
-            ui.label("No candidates")
-
-        _render_edit_panel(
-            services,
-            task.items,
-            _ALBUM_EDIT_FIELDS,
-            ("albumartist",),
-            "Set the album tags yourself, then import with your values. They "
-            "apply to every track in the folder.",
-            not task.candidates,
-            answer,
-        )
-
-        with ui.row().classes("q-gutter-sm"):
-            asis = ui.button(
-                "Import as-is", on_click=lambda: answer(importer.Action.ASIS)
-            )
-            asis.props("outline")
-            asis.tooltip(
-                "Add the folder as one album with its current tags. Genres, if "
-                "filled in, are added to them."
-            )
-            tracks = ui.button(
-                "Import as tracks", on_click=lambda: answer(importer.Action.TRACKS)
-            )
-            tracks.props("outline")
-            tracks.tooltip(
-                "Treat every file in the folder as a single track and ask about "
-                "each one."
-            )
-            skip = ui.button(
-                "Skip", on_click=lambda: answer(importer.Action.SKIP), color="grey"
-            )
-            skip.props("flat")
-            skip.tooltip(
-                "Do not import this folder. It stays where it is; move on to the "
-                "next one."
-            )
 
 
 def render_choice_prompt(
@@ -255,11 +101,67 @@ def render_choice_prompt(
     task: importer.ImportTask,
     answer: Answer,
 ) -> None:
-    """Show the prompt that fits the task: one file, or one folder as an album."""
-    if isinstance(task, importer.SingletonImportTask):
-        render_track_prompt(container, services, task, answer)
-    else:
-        render_album_prompt(container, services, task, answer)
+    """Ask what to do with one file, or with one folder as an album."""
+    album = _is_album(task)
+    items = task.items if album else [task.item]
+
+    container.clear()
+    with container, ui.card().classes("w-full"):
+        ui.label(describe_task(task)).classes("text-h6")
+        ui.label(_describe_source(task)).classes("text-caption text-grey")
+
+        if task.candidates:
+            ui.label("Matches").classes("text-subtitle2")
+            for candidate in task.candidates:
+                _render_candidate(candidate, answer)
+        else:
+            ui.label("No matches found. Set the tags yourself, or import as-is.")
+
+        # With nothing to pick from, editing is the likely next step, so the
+        # form is open already.
+        with ui.expansion(
+            "Edit tags yourself", icon="edit", value=not task.candidates
+        ).classes("w-full"):
+            if album:
+                ui.label("These apply to every track in the folder.").classes(
+                    "text-caption text-grey"
+                )
+            inputs = build_editor_form(
+                services.suggestions,
+                items[0],
+                _ALBUM_EDIT_FIELDS if album else _TRACK_EDIT_FIELDS,
+                ("albumartist",) if album else ("artist", "albumartist"),
+            )
+
+            def import_with_edits() -> None:
+                # The importer thread is parked on this prompt, so the items
+                # are safe to change here. The changes are judged against the
+                # first item, which the form was filled from, so tracks that
+                # differ from each other keep their own values for every
+                # field left alone.
+                changes = changed_values(inputs, items[0])
+                for item in items:
+                    apply_edits(item, changes)
+                # RETAG is "apply no match, but write these tags to the file".
+                answer(importer.Action.RETAG)
+
+            ui.button("Import with edits", on_click=import_with_edits)
+
+        ui.separator()
+        with ui.row().classes("items-center"):
+            asis = ui.button(
+                "Import as-is", on_click=lambda: answer(importer.Action.ASIS)
+            ).props("outline")
+            asis.tooltip("Import with the tags the files have now, plus the Genres.")
+            if album:
+                tracks = ui.button(
+                    "Import as tracks", on_click=lambda: answer(importer.Action.TRACKS)
+                ).props("outline")
+                tracks.tooltip("Ask about every file in the folder on its own.")
+            skip = ui.button(
+                "Skip", on_click=lambda: answer(importer.Action.SKIP)
+            ).props("flat")
+            skip.tooltip("Leave it in the source folder and go to the next one.")
 
 
 def render_duplicate_prompt(
@@ -267,9 +169,10 @@ def render_duplicate_prompt(
 ) -> None:
     """Ask what to do with something that is already in the library."""
     container.clear()
-    with container:
-        ui.label("Duplicate detected").classes("text-h6")
+    with container, ui.card().classes("w-full"):
+        ui.label("Already in the library").classes("text-h6")
         ui.label(describe_task(task))
-        with ui.row().classes("q-gutter-sm"):
-            for action in _DUPLICATE_ACTIONS:
-                ui.button(action.text, on_click=lambda a=action: answer(a))
+        with ui.row().classes("items-center"):
+            for action, help_text in _DUPLICATE_HELP.items():
+                button = ui.button(action.text, on_click=lambda a=action: answer(a))
+                button.props("outline").tooltip(help_text)

@@ -17,16 +17,18 @@ from .import_prompt import render_choice_prompt, render_duplicate_prompt
 _POLL_INTERVAL = 0.1
 
 _MODES = {"tracks": "Tracks", "albums": "Albums"}
+_MODE_HELP = {
+    "tracks": "Every file is its own song and gets its own prompt.",
+    "albums": "Each folder is one album and gets one prompt.",
+}
 
 
-def _format_counts(session: UpbeetImportSession) -> str:
-    """Progress line for one session: tagged so far and files left."""
-    remaining = max(session.total - session.tagged, 0)
-    return f"Tagged this session: {session.tagged}  ·  Remaining: {remaining}"
+def _format_progress(session: UpbeetImportSession) -> str:
+    return f"{session.tagged} of {session.total} tracks done"
 
 
 class ImportPanel:
-    """The import page: a form, a progress line, and the prompt being answered."""
+    """The import page: the setup form, or the running import and its prompt."""
 
     def __init__(self, services: Services) -> None:
         self.services = services
@@ -35,51 +37,55 @@ class ImportPanel:
         # The prompt on screen, so a poll tick only renders a new one.
         self._shown: Prompt | None = None
         self._build()
+        self._set_running(False)
         ui.timer(interval=_POLL_INTERVAL, callback=self._poll)
 
     def _build(self) -> None:
-        ui.label("Import").classes("text-h4")
-        ui.label(
-            "Add music from a folder to your library. Only the source folder is "
-            "required."
-        ).classes("text-caption")
+        # Shown while nothing runs: what to import and how.
+        with ui.column().classes("w-full") as self.setup:
+            self.path = self._build_source_folder()
+            with ui.row().classes("items-center"):
+                self.mode = ui.toggle(_MODES, value="tracks")
+                ui.label().classes("text-caption text-grey").bind_text_from(
+                    self.mode, "value", _MODE_HELP.get
+                )
+            with ui.row().classes("items-center"):
+                self.autotag = ui.checkbox("Autotag", value=True)
+                ui.label(
+                    "Look up matches on MusicBrainz/AcoustID and confirm each "
+                    "one. Off: import everything with the tags it has."
+                ).classes("text-caption text-grey")
 
-        self.path = self._build_source_folder()
-        self.mode = ui.toggle(_MODES, value="tracks")
-        self.mode.tooltip(
-            "Tracks: every file is its own song and gets its own prompt. "
-            "Albums: each folder is one album and gets one prompt."
-        )
+        # Shown while an import runs: progress and the way out.
+        with ui.card().classes("w-full") as self.run_card:
+            with ui.row().classes("w-full items-center justify-between no-wrap"):
+                self.run_status = ui.label("Import running").classes("text-subtitle1")
+                self.stop_button = ui.button(
+                    "Stop import", on_click=self._stop, color="negative"
+                ).props("flat")
+                self.stop_button.tooltip(
+                    "Stop the whole import. Tracks already answered stay "
+                    "imported; the rest stay in the source folder."
+                )
+            self.progress = ui.linear_progress(value=0, show_value=False)
+            self.counts = ui.label("").classes("text-caption")
+
+        # In both states: the one setting that can change during a run.
         self.genres = ui.input(
             label="Genres",
             placeholder="Rock; Jazz",
             autocomplete=self.services.suggestions.get("genres"),
         ).classes("w-full")
         self.genres.tooltip(
-            "One or more genres separated by '; ', written as tags for downstream "
-            "players (Navidrome, Symfonium) to browse by. You can change it "
-            "during an import; it applies from the next answer. With Autotag "
-            "off they are saved to the library only, not to the files."
-        )
-        self.autotag = ui.checkbox("Autotag", value=True)
-        self.autotag.tooltip(
-            "On: look up MusicBrainz/AcoustID matches and confirm each track from a "
-            "diff. Off: import files as-is without changing tags. Fixed for the "
-            "whole import."
+            "One or more genres separated by '; ', set on every imported track. "
+            "You can change it during an import; it applies from the next "
+            "answer."
         )
 
-        with ui.row().classes("items-center"):
-            self.start_button = ui.button("Start import", on_click=self._start)
-            self.stop_button = ui.button(
-                "Stop import", on_click=self._stop, color="negative"
-            ).props("flat")
-            self.stop_button.tooltip(
-                "Stop the whole import. It ends at the prompt that is showing, or "
-                "at the next one."
-            )
-            self.stop_button.set_visibility(False)
-        self.status = ui.label("No active import session.")
-        self.counts = ui.label("").classes("text-caption")
+        self.start_button = ui.button(
+            "Start import", icon="play_arrow", on_click=self._start
+        )
+        self.outcome = ui.label("")
         self.prompt_container = ui.column().classes("w-full")
 
     def _build_source_folder(self) -> ui.select | ui.input:
@@ -120,18 +126,18 @@ class ImportPanel:
         return Path(value)
 
     def _set_running(self, running: bool) -> None:
-        """Lock the settings that are fixed for a run while one is going.
-
-        Genres stays open while there are prompts to read it at, which is only
-        so with Autotag on.
-        """
+        """Switch between the setup form and the running import."""
         self._running = running
-        for control in (self.path, self.mode, self.autotag, self.start_button):
-            control.set_enabled(not running)
+        self.setup.set_visibility(not running)
+        self.start_button.set_visibility(not running)
+        self.run_card.set_visibility(running)
+        self.run_status.set_text("Import running")
+        self.stop_button.set_enabled(True)
+        # Without Autotag there are no prompts to read Genres at again.
         self.genres.set_enabled(not running or bool(self.autotag.value))
-        self.stop_button.set_visibility(running)
         if running:
-            self.status.set_text("Import running...")
+            self.outcome.set_text("")
+        self._show_prompt(None)
 
     def _refresh_suggestions(self) -> None:
         """Refresh the inputs once an import has added items.
@@ -173,35 +179,43 @@ class ImportPanel:
         session = self.services.imports.session
         if session is not None:
             session.abort()
-            self.status.set_text("Stopping...")
+            # The importer only stops where it asks something.
+            self.run_status.set_text("Stopping at the next prompt...")
+            self.stop_button.set_enabled(False)
 
     def _finish(self, session: UpbeetImportSession) -> None:
-        """Unlock the form and refresh what the import changed."""
+        """Go back to the setup form and refresh what the import changed."""
         self._set_running(False)
-        self._show_prompt(session, None)
         self._refresh_suggestions()
+        progress = _format_progress(session)
         if session.error is not None:
-            self.status.set_text(f"Import failed: {session.error}")
+            self.outcome.set_text(f"Import failed: {session.error}")
             ui.notify(f"Import failed: {session.error}", type="negative")
         elif session.aborted:
-            self.status.set_text("Import stopped.")
+            self.outcome.set_text(f"Import stopped. {progress}.")
         else:
-            self.status.set_text("Import finished.")
+            self.outcome.set_text(f"Import finished. {progress}.")
 
-    def _show_prompt(self, session: UpbeetImportSession, prompt: Prompt | None) -> None:
+    def _show_prompt(self, prompt: Prompt | None) -> None:
+        """Render what the importer waits on, or that it is busy."""
         self._shown = prompt
         self.prompt_container.clear()
+        session = self.services.imports.session
 
         def answer(choice: Choice) -> None:
             if not session.answer(prompt, choice, self.genres.value or ""):
                 ui.notify("This prompt was already answered.", type="warning")
-            self._show_prompt(session, None)
+            self._show_prompt(None)
 
         match prompt:
             case DuplicatePrompt(task=task):
                 render_duplicate_prompt(self.prompt_container, task, answer)
             case ChoicePrompt(task=task):
                 render_choice_prompt(self.prompt_container, self.services, task, answer)
+            case None if self._running:
+                with self.prompt_container, ui.row().classes("items-center"):
+                    ui.spinner()
+                    ui.label("Working: looking up matches or moving files...")
 
     def _poll(self) -> None:
         """Bring the page in line with the session's state."""
@@ -216,11 +230,12 @@ class ImportPanel:
         if not self._running:
             return
 
-        self.counts.set_text(_format_counts(session))
+        self.counts.set_text(_format_progress(session))
+        self.progress.set_value(session.tagged / session.total if session.total else 0)
         if session.finished:
             self._finish(session)
         elif session.prompt is not self._shown:
-            self._show_prompt(session, session.prompt)
+            self._show_prompt(session.prompt)
 
 
 def import_view(services: Services) -> None:
