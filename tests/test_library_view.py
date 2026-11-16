@@ -8,6 +8,7 @@ from beets.library import Item
 from nicegui import ui
 from nicegui.testing import User
 
+from upbeet.items import NO_GENRE
 from upbeet.services import Services
 
 from .helpers import fire, make_tagged_mp3, needs_ffmpeg, press
@@ -20,6 +21,10 @@ def _add_songs(services: Services) -> None:
         ).add()
 
 
+def _genre_filter(user: User) -> ui.select:
+    return user.find(kind=ui.select, content="Genre").elements.pop()
+
+
 def _table(user: User) -> ui.table:
     return user.find(ui.table).elements.pop()
 
@@ -30,7 +35,7 @@ async def test_table_shows_artists_and_a_summary(
     _add_songs(temp_library)
 
     await user.open("/")
-    await user.should_see("3 item(s)")
+    await user.should_see("3 tracks")
 
     table = _table(user)
     assert [column["name"] for column in table.columns] == [
@@ -51,10 +56,10 @@ async def test_query_narrows_the_table(temp_library: Services, user: User) -> No
     _add_songs(temp_library)
 
     await user.open("/")
-    user.find(kind=ui.input, content="Query").type("title:Rain")
-    user.find(kind=ui.button, content="Query").click()
+    user.find(kind=ui.input, content="Search").type("title:Rain")
+    user.find(kind=ui.button, content="Search").click()
 
-    await user.should_see("1 item(s)")
+    await user.should_see("1 track")
     assert [row["title"] for row in _table(user).rows] == ["Rain"]
 
 
@@ -65,7 +70,7 @@ async def test_table_is_given_one_page_and_the_full_count(
         Item(db=temp_library.lib, title=f"Song {number:02}", artist="Alice").add()
 
     await user.open("/")
-    await user.should_see("75 item(s)")
+    await user.should_see("75 tracks")
 
     table = _table(user)
     assert len(table.rows) == 50
@@ -101,15 +106,14 @@ async def test_set_genres_applies_to_the_shown_songs_only(
     _add_songs(temp_library)
 
     await user.open("/")
-    user.find(kind=ui.checkbox).click()  # only songs without a genre
-    await user.should_see("2 item(s)")
+    _genre_filter(user).set_value([NO_GENRE])
 
-    user.find("Set genres...").click()
-    await user.should_see("replace the genres of the 2 item(s)")
+    user.find("Set genres on 2 tracks").click()
+    await user.should_see("replaces the genres of the 2 tracks")
     user.find(kind=ui.input, content="Genres").type("Ambient; Drone")
     user.find("Apply").click()
 
-    await user.should_see("Updated 2 item(s)")
+    await user.should_see("Updated 2 tracks")
     by_title = {item.title: item.genres for item in temp_library.lib.items("")}
     assert by_title == {
         "Sunshine": ["Rock"],
@@ -117,14 +121,14 @@ async def test_set_genres_applies_to_the_shown_songs_only(
         "Fog": ["Ambient", "Drone"],
     }
     # The tagged songs drop out of the "no genre" view.
-    await user.should_see("0 item(s)")
+    await user.should_see("0 tracks")
 
 
 async def test_set_genres_needs_a_value(temp_library: Services, user: User) -> None:
     _add_songs(temp_library)
 
     await user.open("/")
-    user.find("Set genres...").click()
+    user.find("Set genres on 3 tracks").click()
     user.find("Apply").click()
 
     await user.should_see("Enter at least one genre.")
@@ -148,11 +152,11 @@ async def test_editor_saves_through_the_artists_field(
     await user.open("/")
     row = _table(user).rows[0]
     fire(_table(user), "rowClick", [None, row])
-    await user.should_see("Edit item")
+    await user.should_see("Edit track")
     await user.should_see("Display names")
 
     user.find(kind=ui.input, content="Artists").type("; Bob")
-    user.find("Save").click()
+    user.find(kind=ui.button, content="Save").click()
 
     await user.should_see("Saved")
     saved = temp_library.lib.items("title:Fog").get()
@@ -166,8 +170,8 @@ async def test_invalid_query_is_reported_and_the_table_keeps_working(
     _add_songs(temp_library)
 
     await user.open("/")
-    user.find(kind=ui.input, content="Query").type("year:abc")
-    user.find(kind=ui.button, content="Query").click()
+    user.find(kind=ui.input, content="Search").type("year:abc")
+    user.find(kind=ui.button, content="Search").click()
     await user.should_see("Invalid query")
 
     table = _table(user)
@@ -187,18 +191,18 @@ async def test_filter_drops_a_genre_the_library_no_longer_has(
     _add_songs(temp_library)
 
     await user.open("/")
-    genre_filter = user.find(kind=ui.select, content="Filter by genre").elements.pop()
+    genre_filter = _genre_filter(user)
     genre_filter.set_value(["Rock"])
-    await user.should_see("1 item(s)")
+    await user.should_see("1 track")
 
     # Rock disappears from the library: the filter must not keep selecting it.
     sunshine = temp_library.lib.items("title:Sunshine").get()
     sunshine["genres"] = "Jazz"
     sunshine.store()
-    user.find(kind=ui.button, content="Query").click()
+    user.find(kind=ui.button, content="Search").click()
 
     assert genre_filter.value == []
-    await user.should_see("3 item(s)")
+    await user.should_see("3 tracks")
 
 
 async def test_cursor_keys_leave_the_library_alone_on_the_import_tab(
@@ -219,5 +223,50 @@ async def test_cursor_keys_leave_the_library_alone_on_the_import_tab(
     user.find(kind=ui.tab, content="Import").click()
     press(user, "ArrowDown")
     press(user, "Enter")
-    await user.should_not_see("Edit item")
+    await user.should_not_see("Edit track")
     assert table.selected[0]["id"] == moved
+
+
+@needs_ffmpeg
+async def test_editor_next_row_saves_first(
+    temp_library: Services, user: User, tmp_path: Path
+) -> None:
+    for title in ("Fog", "Rain"):
+        source = tmp_path / "library" / "Alice" / f"{title}.mp3"
+        make_tagged_mp3(source, artist="Alice", title=title)
+        temp_library.lib.add(Item.from_path(str(source)))
+
+    await user.open("/")
+    fire(_table(user), "rowClick", [None, _table(user).rows[0]])
+    await user.should_see("Alice - Fog")
+
+    user.find(kind=ui.input, content="Genres").type("Ambient")
+    next_row = next(
+        button
+        for button in user.find(kind=ui.button).elements
+        if button.props.get("icon") == "chevron_right"
+    )
+    fire(next_row, "click", None)
+
+    await user.should_see("Alice - Rain")
+    assert temp_library.lib.items("title:Fog").get().genres == ["Ambient"]
+
+
+async def test_cursor_keys_work_again_after_a_dialog_closes(
+    temp_library: Services, user: User
+) -> None:
+    _add_songs(temp_library)
+
+    await user.open("/")
+    table = _table(user)
+    first = table.selected[0]["id"]
+
+    user.find("Set genres on 3 tracks").click()
+    await user.should_see("Apply")
+    press(user, "ArrowDown")
+    assert table.selected[0]["id"] == first
+
+    user.find("Cancel").click()
+    await user.should_not_see("Apply")
+    press(user, "ArrowDown")
+    assert table.selected[0]["id"] != first

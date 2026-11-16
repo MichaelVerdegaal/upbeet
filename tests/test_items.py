@@ -9,6 +9,7 @@ import mediafile
 from beets.library import Item, Library
 
 from upbeet.items import (
+    NO_GENRE,
     apply_edits,
     field_text,
     filter_rows,
@@ -96,34 +97,18 @@ plugins:
     return bootstrap_temp_library(tmp / "config", config), library_dir
 
 
-def test_filter_rows_no_genre_keeps_only_untagged() -> None:
+def test_filter_rows_matches_any_chosen_genre_and_the_untagged() -> None:
     rows = [
         {"id": 1, "genres": "Rock"},
         {"id": 2, "genres": ""},
         {"id": 3, "genres": "Jazz; Rock"},
+        {"id": 4, "genres": "Ambient"},
     ]
 
-    kept = filter_rows(rows, genres=None, no_genre=True)
-    assert [row["id"] for row in kept] == [2]
-
-    # The no-genre mode wins over a chosen genre: an untagged row can't match.
-    kept = filter_rows(rows, genres=["Rock"], no_genre=True)
-    assert [row["id"] for row in kept] == [2]
-
-
-def test_filter_rows_positive_genre_match() -> None:
-    rows = [
-        {"id": 1, "genres": "Rock"},
-        {"id": 2, "genres": ""},
-        {"id": 3, "genres": "Jazz; Rock"},
-    ]
-
-    # No filter at all keeps everything.
-    assert filter_rows(rows, genres=None, no_genre=False) == rows
-    assert filter_rows(rows, genres=[], no_genre=False) == rows
-
-    kept = filter_rows(rows, genres=["Rock"], no_genre=False)
-    assert [row["id"] for row in kept] == [1, 3]
+    assert filter_rows(rows, []) == rows
+    assert [row["id"] for row in filter_rows(rows, ["Rock"])] == [1, 3]
+    assert [row["id"] for row in filter_rows(rows, [NO_GENRE])] == [2]
+    assert [row["id"] for row in filter_rows(rows, [NO_GENRE, "Jazz"])] == [2, 3]
 
 
 def test_row_keeps_id_and_year_numeric(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-"""Single-item edit dialog, opened from the library table."""
+"""The tag form both screens share, and the library's edit dialog around it."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from beets.library import Item
 from nicegui import ui
+from nicegui.events import ValueChangeEventArguments
 
 from ..items import (
     DISPLAY_NAME_FIELDS,
@@ -17,7 +18,7 @@ from ..items import (
 from ..services import Services
 from ..suggestions import SUGGESTED_FIELDS, Suggestions
 
-__all__ = ["build_editor_form", "changed_values", "open_editor"]
+__all__ = ["build_editor_form", "changed_values", "on_dialog_closed", "open_editor"]
 
 # Example text shown greyed-out in each empty input.
 _PLACEHOLDERS = {
@@ -48,7 +49,10 @@ _HINTS = {
     "genres": "One or more genres, separated by '; '.",
 }
 
-_KEY_HELP = "Ctrl+Enter saves. Page Up and Page Down open the previous and next row."
+_KEY_HELP = (
+    "Ctrl+Enter saves and closes. Page Up and Page Down save and open the "
+    "previous or next row."
+)
 
 
 def _build_input(suggestions: Suggestions, item: Item, field: str) -> ui.input:
@@ -103,11 +107,25 @@ def changed_values(inputs: dict[str, ui.input], item: Item) -> dict[str, str]:
     }
 
 
+def on_dialog_closed(dialog: ui.dialog, callback: Callable[[], None]) -> None:
+    """Delete ``dialog`` and run ``callback`` once it closes, however it closed."""
+
+    def handle(event: ValueChangeEventArguments) -> None:
+        if not event.value:
+            dialog.delete()
+            callback()
+
+    dialog.on_value_change(handle)
+
+
+def _describe(item: Item) -> str:
+    return f"{field_text(item, 'artists')} - {item.title}"
+
+
 def open_editor(
     services: Services,
     item_id: int,
     *,
-    on_open: Callable[[], None],
     on_close: Callable[[], None],
     on_navigate: Callable[[int], int | None],
 ) -> None:
@@ -116,8 +134,6 @@ def open_editor(
     Args:
         services: The library and suggestions the editor works on.
         item_id: The id of the item to edit.
-        on_open: Called once the dialog is up, so the view can stand its global
-            keyboard shortcuts down.
         on_close: Called for every close (Save, Cancel, Esc, backdrop).
         on_navigate: Called with -1 or 1 to step to the adjacent row, returning
             that row's item id, or ``None`` at either end.
@@ -126,64 +142,66 @@ def open_editor(
     item = lib.get_item(item_id)
     if item is None:
         ui.notify(f"Item {item_id} not found", type="negative")
+        on_close()
         return
 
-    on_open()
+    # The dialog stays open while the cursor moves between rows, so the item
+    # being edited (the baseline that ``save`` diffs against) is rebound.
+    current = item
 
-    with ui.dialog() as dialog, ui.card().classes("w-[40rem] max-w-full"):
-        title_label = ui.label(f"Edit item {item['id']}").classes("text-h6")
-        ui.label(_KEY_HELP).classes("text-caption")
-        inputs = build_editor_form(services.suggestions, item)
+    def save() -> bool:
+        """Write the changed fields; False if that failed."""
+        changes = changed_values(inputs, current)
+        if not changes:
+            return True
+        try:
+            save_item(lib, int(current["id"]), changes)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the browser
+            ui.notify(f"Save failed: {exc}", type="negative")
+            return False
+        ui.notify("Saved", type="positive")
+        return True
 
-        # The dialog stays open while the cursor moves between rows, so the item
-        # being edited (and thus the baseline that ``save`` diffs against) is
-        # rebound by ``load``.
-        current = item
-
-        def load(new_item: Item) -> None:
-            nonlocal current
-            current = new_item
-            title_label.set_text(f"Edit item {new_item['id']}")
-            for field, input_ in inputs.items():
-                input_.set_value(field_text(new_item, field))
-
-        def save() -> None:
-            changes = changed_values(inputs, current)
-            if changes:
-                try:
-                    save_item(lib, int(current["id"]), changes)
-                    ui.notify("Saved", type="positive")
-                except Exception as exc:  # noqa: BLE001 - surfaced to the browser
-                    ui.notify(f"Save failed: {exc}", type="negative")
+    def save_and_close() -> None:
+        if save():
             dialog.close()
 
-        def navigate(delta: int) -> None:
-            # Page Up/Down step to the adjacent row and reload the editor in
-            # place. Unsaved edits in the current fields are dropped, same as
-            # Cancel.
-            new_id = on_navigate(delta)
-            if new_id is None:
-                return
-            new_item = lib.get_item(new_id)
-            if new_item is not None:
-                load(new_item)
+    def navigate(delta: int) -> None:
+        nonlocal current
+        if not save():
+            return
+        new_id = on_navigate(delta)
+        new_item = lib.get_item(new_id) if new_id is not None else None
+        if new_item is None:
+            return
+        current = new_item
+        heading.set_text(_describe(new_item))
+        for field, input_ in inputs.items():
+            input_.set_value(field_text(new_item, field))
 
-        # Ctrl+Enter (Cmd+Enter on macOS) saves from any field, so a power user
-        # can edit and commit without reaching for the Save button. Page
-        # Up/Down move between rows; the arrow keys stay with the text caret.
+    with ui.dialog() as dialog, ui.card().classes("w-[40rem] max-w-full"):
+        with ui.row().classes("w-full items-center justify-between no-wrap"):
+            ui.label("Edit track").classes("text-h6")
+            with ui.row().classes("items-center no-wrap"):
+                ui.button(icon="chevron_left", on_click=lambda: navigate(-1)).props(
+                    "flat dense round"
+                ).tooltip("Save and open the previous row (Page Up)")
+                ui.button(icon="chevron_right", on_click=lambda: navigate(1)).props(
+                    "flat dense round"
+                ).tooltip("Save and open the next row (Page Down)")
+        heading = ui.label(_describe(item)).classes("text-subtitle2 text-grey")
+        inputs = build_editor_form(services.suggestions, item)
+
         for input_ in inputs.values():
-            input_.on("keydown.ctrl.enter", save)
-            input_.on("keydown.meta.enter", save)
+            input_.on("keydown.ctrl.enter", save_and_close)
+            input_.on("keydown.meta.enter", save_and_close)
             input_.on("keydown.page-up.prevent", lambda: navigate(-1))
             input_.on("keydown.page-down.prevent", lambda: navigate(1))
 
-        with ui.row().classes("justify-end"):
-            ui.button("Cancel", on_click=dialog.close)
-            ui.button("Save", on_click=save)
+        ui.label(_KEY_HELP).classes("text-caption text-grey")
+        with ui.row().classes("w-full justify-end"):
+            ui.button("Cancel", on_click=dialog.close).props("flat")
+            ui.button("Save", on_click=save_and_close)
 
-    def closed() -> None:
-        dialog.delete()
-        on_close()
-
-    dialog.on("hide", closed)
+    on_dialog_closed(dialog, on_close)
     dialog.open()

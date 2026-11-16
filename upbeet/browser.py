@@ -37,7 +37,6 @@ class LibraryBrowser:
         self._lib = lib
         self.query = ""
         self.genres: list[str] = []
-        self.no_genre = False
         self.sort_by: str | None = None
         self.descending = False
         self.rows_per_page = rows_per_page
@@ -85,7 +84,6 @@ class LibraryBrowser:
         *,
         query: str | None = None,
         genres: list[str] | None = None,
-        no_genre: bool | None = None,
         keep_cursor: bool = False,
     ) -> None:
         """Run the query again and rebuild the filtered, sorted rows.
@@ -96,7 +94,6 @@ class LibraryBrowser:
         Args:
             query: A new beets query; the current one when omitted.
             genres: New genre filter; the current one when omitted.
-            no_genre: New "no genre" switch; the current one when omitted.
             keep_cursor: Stay on the same item when it is still in the result,
                 for a reload after an edit. Otherwise the cursor goes back to
                 the first row, as for a new query. An item that has left the
@@ -104,12 +101,11 @@ class LibraryBrowser:
         """
         query = self.query if query is None else query
         genres = self.genres if genres is None else genres
-        no_genre = self.no_genre if no_genre is None else no_genre
-        loaded = filter_rows(query_rows(self._lib, query), genres, no_genre)
+        loaded = filter_rows(query_rows(self._lib, query), genres)
 
         kept_id = self.current["id"] if keep_cursor and self.current else None
         kept_index = self.index
-        self.query, self.genres, self.no_genre = query, genres, no_genre
+        self.query, self.genres = query, genres
         self._loaded = loaded
         self._sort()
         self.index = min(kept_index, max(len(self.rows) - 1, 0)) if keep_cursor else 0
