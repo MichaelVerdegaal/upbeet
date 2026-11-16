@@ -25,17 +25,12 @@ import sqlite3
 from beets.dbcore.db import Transaction
 from beets.library import Item, Library
 
-from .items import split_multi
-
-# Built-in multi-valued (DelimitedString) columns. beets stores the joined
-# string but splits it on read, so each distinct individual value is offered on
-# its own.
-_MULTI_FIELDS = ("genres", "artists", "albumartists")
+from .items import MULTI_FIELDS, split_multi
 
 # Built-in single-valued columns whose distinct values are offered as-is.
 _PLAIN_FIELDS = ("album", "albumartist")
 
-SUGGESTED_FIELDS = _MULTI_FIELDS + _PLAIN_FIELDS
+SUGGESTED_FIELDS = MULTI_FIELDS + _PLAIN_FIELDS
 
 
 def _distinct(tx: Transaction, field: str) -> list[sqlite3.Row]:
@@ -63,7 +58,7 @@ class Suggestions:
         """
         values: dict[str, set[str]] = {field: set() for field in SUGGESTED_FIELDS}
         with self._lib.transaction() as tx:
-            for field in _MULTI_FIELDS:
+            for field in MULTI_FIELDS:
                 for (value,) in _distinct(tx, field):
                     values[field].update(split_multi(field, value))
             for field in _PLAIN_FIELDS:
