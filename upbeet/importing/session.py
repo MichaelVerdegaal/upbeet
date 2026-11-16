@@ -99,16 +99,6 @@ class UpbeetImportSession(importer.ImportSession):
             {"genres": genres} if genres.strip() else {}
         )
 
-    def _writes_tags(self, choice: object) -> object:
-        """Turn an as-is choice into one that also writes the genres to the file.
-
-        beets writes tags only for an applied match or a retag, so an as-is
-        import would keep the genres in the library database alone.
-        """
-        if choice is importer.Action.ASIS and self.genres.strip():
-            return importer.Action.RETAG
-        return choice
-
     def _wait_for_choice(self) -> Decision:
         """Block until the UI answers, translating ``ABORT`` into an unwind."""
         reply = self.from_ui.get()
@@ -133,7 +123,7 @@ class UpbeetImportSession(importer.ImportSession):
         # Reached only when the reply is not ABORT (that raises), so every
         # resolved track counts once, whether imported, edited, or skipped.
         self.tagged += 1
-        return self._writes_tags(choice)
+        return choice
 
     def choose_match(self, task: importer.ImportTask) -> AlbumMatch | importer.Action:
         logger.info(
@@ -149,7 +139,7 @@ class UpbeetImportSession(importer.ImportSession):
         # themselves as they are answered.
         if choice is not importer.Action.TRACKS:
             self.tagged += len(task.items)
-        return self._writes_tags(choice)
+        return choice
 
     def get_duplicate_action(
         self,

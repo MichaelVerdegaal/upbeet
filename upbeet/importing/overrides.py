@@ -17,23 +17,17 @@ _SNAPSHOT_KEYS = ("singletons", "autotag", "set_fields", "copy", "move")
 
 
 @contextmanager
-def import_config(
-    *,
-    singletons: bool = True,
-    autotag: bool = False,
-    copy: bool = False,
-    move: bool = True,
-) -> Generator[None]:
+def import_config(*, singletons: bool, autotag: bool) -> Generator[None]:
     """Temporarily override the ``config["import"]`` values for one session.
 
+    Files are always moved into the library, never copied: the inbox is a
+    queue, and what is left in it is what still has to be imported.
     ``set_fields`` is snapshotted and cleared too: the session writes the
     current Genres into it as the user answers, and it must not outlive the run.
 
     Args:
         singletons: Import files as singletons, not as albums.
         autotag: Look up candidates via autotaggers.
-        copy: Copy imported files into the library.
-        move: Move imported files into the library.
     """
     import_cfg = beets.config["import"]
     original = {key: import_cfg[key].get() for key in _SNAPSHOT_KEYS}
@@ -41,8 +35,8 @@ def import_config(
     import_cfg["singletons"] = singletons
     import_cfg["autotag"] = autotag
     import_cfg["set_fields"] = {}
-    import_cfg["copy"] = copy
-    import_cfg["move"] = move
+    import_cfg["copy"] = False
+    import_cfg["move"] = True
 
     try:
         yield
