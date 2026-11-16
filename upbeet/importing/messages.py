@@ -1,9 +1,4 @@
-"""What the importer thread and the UI say to each other.
-
-``ToUi`` goes from the importer thread to the UI's poll loop, ``FromUi`` goes
-back. Both are plain data, so a new kind of message is a new class here and a new
-``case`` in the poll loop's ``match``.
-"""
+"""What the importer thread asks the UI, and what the UI answers."""
 
 from __future__ import annotations
 
@@ -12,34 +7,26 @@ from dataclasses import dataclass
 from beets import importer
 from beets.autotag import AlbumMatch, TrackMatch
 
+Choice = TrackMatch | AlbumMatch | importer.Action | importer.DuplicateAction
 
-@dataclass(frozen=True)
+
+# Prompts compare by identity: the UI answers the prompt it rendered, and the
+# session only accepts an answer to the one it is waiting on.
+@dataclass(frozen=True, eq=False)
 class ChoicePrompt:
     """A task waiting on the user to pick a match or an action."""
 
     task: importer.ImportTask
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class DuplicatePrompt:
     """A task that matches something already in the library."""
 
     task: importer.ImportTask
 
 
-@dataclass(frozen=True)
-class Failed:
-    """The session raised; ``Finished`` still follows."""
-
-    error: Exception
-
-
-@dataclass(frozen=True)
-class Finished:
-    """The session is over, whether it completed, failed, or was aborted."""
-
-
-ToUi = ChoicePrompt | DuplicatePrompt | Failed | Finished
+Prompt = ChoicePrompt | DuplicatePrompt
 
 
 @dataclass(frozen=True)
@@ -50,15 +37,5 @@ class Decision:
     correction made mid-run applies from that track on.
     """
 
-    choice: TrackMatch | AlbumMatch | importer.Action | importer.DuplicateAction
+    choice: Choice
     genres: str = ""
-
-
-@dataclass(frozen=True)
-class Abort:
-    """Unwinds a session that is waiting on a decision."""
-
-
-ABORT = Abort()
-
-FromUi = Decision | Abort

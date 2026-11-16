@@ -25,8 +25,10 @@ specification, non-goals, and milestone plan.
     library and from disk. The library ones follow `Library.revision`, so
     nothing invalidates them by hand.
 - `upbeet/importing/` - ImportSession subclass, `genre_writer.py` (writes Genres
-    to the files of as-is imports), the `ToUi`/`FromUi` message
-    dataclasses (`messages.py`), the one-session runner, config overrides.
+    to the files of as-is imports), the prompt and answer dataclasses
+    (`messages.py`), the one-session runner, config overrides. The session
+    holds the pending prompt as state; pages render it and call
+    `session.answer`.
 - `upbeet/ui/` - NiceGUI views and entry point. `library_view.py` and
     `import_view.py` each hold a panel class that owns the page's state;
     `import_prompt.py` renders the prompts the importer waits on.
@@ -70,11 +72,6 @@ Drive the UI this way, not with a real browser. This project runs in a web
 sandbox that kills spawned Chromium/server processes, so Playwright-style tests
 are a dead end here; the `User` client runs timers and event handlers in the
 app's own event loop, which is what the import view's poll loop needs.
-
-One path is not reproducible in-process: a browser reconnecting after a server
-restart (one process means one poll timer). If that regresses, reproduce it
-against a running container and read the connect/disconnect and poll-loop log
-lines in `ui/main.py` and `ui/import_view.py` to see which link fails.
 
 ## Deployment
 
