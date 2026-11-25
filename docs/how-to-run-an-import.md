@@ -10,12 +10,13 @@ This guide assumes Upbeet is already running and the source music folder is moun
 
 ## Steps
 
-1. Open Upbeet in a browser and select the **Import** tab.
-2. Pick the source folder from the **Source folder** dropdown. It is anchored at your `_inbox` (shown as a fixed prefix) and lists the folders inside it, so you just choose one (for example, `hiphop-es`).
+1. Open Upbeet in a browser and select the **Import** tab. A badge on the tab shows how many files are waiting in your `_inbox`, on the Library screen too.
+2. Pick the source folder from the **Source folder** dropdown. It lists the folders in your `_inbox` that have music waiting, each with its file count, and **Everything in _inbox** to import all of them in one run. Empty folders are not listed. The refresh button beside it looks at the inbox again, for files that arrived while the page was open.
 3. Choose how to import it:
     - **Tracks** treats every file as its own song and asks about each one. Use it for single uploads and DJ sets.
     - **Albums** treats each folder as one album and asks once per folder.
 4. **Autotag** is on by default, so beets looks up MusicBrainz/AcoustID matches and asks you to confirm each one. Uncheck it for quick as-is imports.
+    - **Apply strong matches without asking** is on by default, as in `beet import`: a match beets rates strong is applied without a prompt, and you are only asked about the rest. beets decides what is strong from `match.strong_rec_thresh` in your beets config (0.04 by default, about a 96% match). Untick it to confirm every match yourself.
 5. Fill in **Genres** for downstream players (for example, `Rock; Jazz`). Hover the field for a reminder of its format.
 6. Click **Start import**. The form makes way for a progress bar, **Stop import**, the Genres field, and the prompt for the first track or album.
 7. Answer each prompt:
@@ -25,7 +26,7 @@ This guide assumes Upbeet is already running and the source music folder is moun
     - **Import as tracks** (albums only) to ask about each file in the folder on its own.
     - **Skip** to *not* import this file or folder: it stays where it is and the import moves to the next one.
 8. If something is already in the library, the prompt offers beets' duplicate actions instead. Hover a button to see what it does.
-9. When the import ends, the setup form comes back with a line that says how it ended and how many tracks were handled.
+9. When the import ends, the setup form comes back with a line that says how it ended, how many tracks were handled, and how many of those were applied without asking. Below it, a list shows where each file went in the library directory. During the run, the progress card shows the last file imported the same way.
 
 ## Changing settings during an import
 

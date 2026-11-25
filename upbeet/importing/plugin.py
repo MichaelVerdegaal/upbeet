@@ -1,6 +1,9 @@
-"""Write Genres to the file tags of as-is imports."""
+"""The beets plugin through which Upbeet follows its own import sessions."""
 
 from __future__ import annotations
+
+import os
+from pathlib import Path
 
 import beets
 from beets import importer
@@ -26,9 +29,24 @@ def _write_genres(session: importer.ImportSession, task: importer.ImportTask) ->
         item.try_write()
 
 
-class GenreWriterPlugin(BeetsPlugin):
-    """Registers the listener that makes Genres reach the files."""
+def _record_destinations(
+    session: importer.ImportSession, task: importer.ImportTask
+) -> None:
+    """Note where beets put each file of a task, for the page to show."""
+    if not isinstance(session, UpbeetImportSession) or task.skip:
+        return
+    library_dir = Path(os.fsdecode(session.lib.directory))
+    for item in task.imported_items():
+        path = Path(os.fsdecode(item.path))
+        if path.is_relative_to(library_dir):
+            path = path.relative_to(library_dir)
+        session.imported.append(str(path))
+
+
+class UpbeetPlugin(BeetsPlugin):
+    """Listens for the files of each import task once beets has placed them."""
 
     def __init__(self) -> None:
         super().__init__()
         self.register_listener("import_task_files", _write_genres)
+        self.register_listener("import_task_files", _record_destinations)

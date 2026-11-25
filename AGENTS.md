@@ -21,11 +21,11 @@ specification, non-goals, and milestone plan.
     render. The functions that read or write items take the `Library` they work on.
 - `upbeet/browser.py` - the library table's query, sort, page and cursor state,
     with no NiceGUI in it.
-- `upbeet/suggestions.py`, `upbeet/folders.py` - input suggestions, from the
-    library and from disk. The library ones follow `Library.revision`, so
-    nothing invalidates them by hand.
-- `upbeet/importing/` - ImportSession subclass, `genre_writer.py` (writes Genres
-    to the files of as-is imports), the prompt and answer dataclasses
+- `upbeet/suggestions.py` - input suggestions from the library. They follow
+    `Library.revision`, so nothing invalidates them by hand.
+- `upbeet/folders.py` - what is waiting in the inbox on disk.
+- `upbeet/importing/` - ImportSession subclass, `plugin.py` (a beets plugin that
+    writes Genres to the files of as-is imports and records where files went), the prompt and answer dataclasses
     (`messages.py`), the one-session runner, config overrides. The session
     holds the pending prompt as state; pages render it and call
     `session.answer`.

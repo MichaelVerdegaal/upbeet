@@ -38,6 +38,8 @@ class _StubSession:
         self.prompt: Prompt | None = None
         self.total = 0
         self.tagged = 0
+        self.auto_applied = 0
+        self.imported: list[str] = []
         self.genres = ""
         self.error: Exception | None = None
         self.aborted = False
@@ -227,8 +229,14 @@ async def test_completion_reports_finished(user: User, session: _StubSession) ->
     await user.should_see("Import running", retries=50)
     await user.should_see("Working: looking up matches", retries=50)
 
+    session.auto_applied = 2
+    session.imported = ["Alice/One.mp3", "Alice/Two.mp3"]
     session.finished = True
-    await user.should_see("Import finished. 3 of 3 tracks done.", retries=50)
+    await user.should_see(
+        "Import finished. 3 of 3 tracks done, 2 applied without asking.", retries=50
+    )
+    await user.should_see("2 files now in")
+    await user.should_see("Alice/Two.mp3")
     await user.should_see("Start import")
     await user.should_not_see("Working: looking up matches")
 
@@ -397,3 +405,55 @@ async def test_candidate_shows_similarity_and_applies(
 
     user.find("Apply").click()
     assert session.answers[0].choice is candidate
+
+
+@needs_ffmpeg
+async def test_waiting_folders_show_on_the_form_and_the_tab(
+    temp_library: Services, user: User, tmp_path: Path
+) -> None:
+    inbox = tmp_path / "music" / "_inbox"
+    make_tagged_mp3(inbox / "set" / "One.mp3", artist="Alice", title="One")
+    make_tagged_mp3(inbox / "mixes" / "Two.mp3", artist="Bob", title="Two")
+    make_tagged_mp3(inbox / "mixes" / "Three.mp3", artist="Bob", title="Three")
+
+    await user.open("/")
+    select = user.find(kind=ui.select, content="Source folder").elements.pop()
+    assert select.options == {
+        ".": "Everything in _inbox  ·  3 files",
+        "mixes": "mixes  ·  2 files",
+        "set": "set  ·  1 file",
+    }
+    assert user.find(kind=ui.badge).elements.pop().text == "3"
+
+    # Importing the whole inbox empties the list and takes the badge away.
+    select.set_value(".")
+    user.find(kind=ui.checkbox, content="Autotag").click()
+    user.find("Start import").click()
+    await user.should_see("Import finished.", retries=100)
+    await user.should_see("3 files now in")
+    await user.should_see("Nothing is waiting in")
+    assert select.options == {}
+    await user.should_not_see(kind=ui.badge)
+
+
+@needs_ffmpeg
+async def test_unticked_auto_apply_is_passed_to_the_runner(
+    temp_library: Services, user: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_tagged_mp3(
+        tmp_path / "music" / "_inbox" / "set" / "One.mp3", artist="Alice", title="One"
+    )
+    started: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        type(temp_library.imports),
+        "start",
+        lambda self, paths, **options: started.append(options),
+    )
+
+    await user.open("/")
+    user.find(kind=ui.select, content="Source folder").elements.pop().set_value("set")
+    # On by default, as in beet import; unticked here.
+    user.find(kind=ui.checkbox, content="Apply strong matches").click()
+    user.find("Start import").click()
+
+    assert [options["auto_apply"] for options in started] == [False]

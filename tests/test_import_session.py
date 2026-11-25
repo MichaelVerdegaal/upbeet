@@ -15,8 +15,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import mediafile
+import pytest
 from beets import importer, plugins
-from beets.library import Library
+from beets.autotag import Distance, Recommendation, TrackInfo, TrackMatch
+from beets.library import Item, Library
 
 from upbeet.importing.messages import (
     ChoicePrompt,
@@ -25,7 +27,7 @@ from upbeet.importing.messages import (
     Prompt,
 )
 from upbeet.importing.overrides import import_config
-from upbeet.importing.session import UpbeetImportSession, _count_audio_files
+from upbeet.importing.session import UpbeetImportSession
 
 from .helpers import (
     bootstrap_temp_library,
@@ -139,6 +141,9 @@ def test_stubbed_import_as_is(tmp_path: Path) -> None:
     query.join(timeout=2)
 
     assert len(list(lib.items(""))) == 1
+    # The session notes where the file went, relative to the library directory.
+    (imported,) = session.imported
+    assert (tmp_path / "library" / imported).is_file()
     assert any(count >= 0 for count in query_results)
     assert not (inbox_dir / "Artist - Track.mp3").exists()
     assert len(list((tmp_path / "library").rglob("*.mp3"))) == 1
@@ -253,21 +258,6 @@ def test_only_the_pending_prompt_can_be_answered(tmp_path: Path) -> None:
 
 
 @needs_ffmpeg
-def test_count_uses_beets_ignore_rules(tmp_path: Path) -> None:
-    _bootstrap_temp(tmp_path, "plugins: []\n")
-    folder = tmp_path / "inbox"
-    make_silent_mp3(folder / "kept.mp3")
-    make_silent_mp3(folder / "deeper" / "also kept.mp3")
-    # beets' default ``ignore`` skips dotfiles; the counter has to as well.
-    make_silent_mp3(folder / ".hidden.mp3")
-    (folder / "notes.txt").write_text("not music", encoding="utf-8")
-
-    assert _count_audio_files([folder]) == 2
-    assert _count_audio_files([folder / "kept.mp3"]) == 1
-    assert _count_audio_files([tmp_path / "absent"]) == 0
-
-
-@needs_ffmpeg
 def test_genres_reach_the_file_only_when_asked_for(tmp_path: Path) -> None:
     lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
     make_tagged_mp3(inbox_dir / "Plain.mp3", artist="Artist", title="Plain")
@@ -336,3 +326,42 @@ def test_merging_a_duplicate_counts_each_file_once(tmp_path: Path) -> None:
 
     assert second.total == 3
     assert second.tagged == 3
+
+
+def _matched_task(
+    rec: Recommendation,
+) -> tuple[importer.SingletonImportTask, TrackMatch]:
+    item = Item(artist="Burial", title="archangel")
+    task = importer.SingletonImportTask(None, item)
+    match = TrackMatch(Distance(), TrackInfo(title="Archangel", artist="Burial"), item)
+    task.candidates = [match]
+    task.rec = rec
+    return task, match
+
+
+def test_strong_match_is_applied_without_a_prompt(tmp_path: Path) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    session = UpbeetImportSession(lib, [inbox_dir], auto_apply=True)
+    task, match = _matched_task(Recommendation.strong)
+
+    assert session.choose_item(task) is match
+    assert session.prompt is None
+    assert (session.tagged, session.auto_applied) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("auto_apply", "rec"),
+    [(True, Recommendation.medium), (False, Recommendation.strong)],
+)
+def test_other_matches_are_asked_about(
+    tmp_path: Path, auto_apply: bool, rec: Recommendation
+) -> None:
+    lib, inbox_dir = _bootstrap_temp(tmp_path, "plugins: []\n")
+    session = UpbeetImportSession(lib, [inbox_dir], auto_apply=auto_apply)
+    task, _ = _matched_task(rec)
+
+    # Queued up front, so the prompt this must reach ends the call.
+    session.abort()
+    with pytest.raises(importer.ImportAbortError):
+        session.choose_item(task)
+    assert session.auto_applied == 0

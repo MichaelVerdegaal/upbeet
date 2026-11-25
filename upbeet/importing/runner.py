@@ -33,6 +33,7 @@ class ImportRunner:
         *,
         singletons: bool = True,
         autotag: bool = False,
+        auto_apply: bool = False,
         genres: str = "",
     ) -> UpbeetImportSession:
         """Start a new import session in a background thread.
@@ -43,6 +44,7 @@ class ImportRunner:
             paths: Folders or files to import.
             singletons: Import every file on its own, not grouped as albums.
             autotag: Look up candidates via autotaggers.
+            auto_apply: Apply matches beets rates strong without asking.
             genres: Multi-valued genres to set on imported items.
 
         Raises:
@@ -52,13 +54,15 @@ class ImportRunner:
             raise RuntimeError("An import session is already running.")
 
         logger.info(
-            "Starting import: paths={}, singletons={}, autotag={}, genres={!r}",
+            "Starting import: paths={}, singletons={}, autotag={}, auto_apply={}, "
+            "genres={!r}",
             [str(p) for p in paths],
             singletons,
             autotag,
+            auto_apply,
             genres,
         )
-        session = UpbeetImportSession(self._lib, paths, genres)
+        session = UpbeetImportSession(self._lib, paths, genres, auto_apply=auto_apply)
         threading.Thread(
             target=self._run, args=(session, singletons, autotag), daemon=True
         ).start()

@@ -111,7 +111,7 @@ async def test_set_genres_applies_to_the_shown_songs_only(
     user.find("Set genres on 2 tracks").click()
     await user.should_see("replaces the genres of the 2 tracks")
     user.find(kind=ui.input, content="Genres").type("Ambient; Drone")
-    user.find("Apply").click()
+    user.find(kind=ui.button, content="Apply").click()
 
     await user.should_see("Updated 2 tracks")
     by_title = {item.title: item.genres for item in temp_library.lib.items("")}
@@ -129,7 +129,7 @@ async def test_set_genres_needs_a_value(temp_library: Services, user: User) -> N
 
     await user.open("/")
     user.find("Set genres on 3 tracks").click()
-    user.find("Apply").click()
+    user.find(kind=ui.button, content="Apply").click()
 
     await user.should_see("Enter at least one genre.")
     assert {item.title: item.genres for item in temp_library.lib.items("")} == {
@@ -262,11 +262,11 @@ async def test_cursor_keys_work_again_after_a_dialog_closes(
     first = table.selected[0]["id"]
 
     user.find("Set genres on 3 tracks").click()
-    await user.should_see("Apply")
+    await user.should_see("This replaces the genres")
     press(user, "ArrowDown")
     assert table.selected[0]["id"] == first
 
     user.find("Cancel").click()
-    await user.should_not_see("Apply")
+    await user.should_not_see("This replaces the genres")
     press(user, "ArrowDown")
     assert table.selected[0]["id"] != first
