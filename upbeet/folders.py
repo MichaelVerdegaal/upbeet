@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import mediafile
 from beets.importer.tasks import albums_in_dir
 from beets.util import bytestring_path
 
@@ -21,8 +20,32 @@ from beets.util import bytestring_path
 _MAX_DEPTH = 2
 _MAX_ENTRIES = 500
 
-# Suffixes beets can import.
-_AUDIO_SUFFIXES = frozenset(f".{ext}" for ext in mediafile.TYPES)
+# File suffixes of the formats beets can import. ``mediafile.TYPES`` names the
+# formats, not their suffixes: an ``.m4a`` file is type ``aac`` or ``alac``.
+_AUDIO_SUFFIXES = frozenset(
+    {
+        ".aac",
+        ".aif",
+        ".aifc",
+        ".aiff",
+        ".alac",
+        ".ape",
+        ".asf",
+        ".dsf",
+        ".flac",
+        ".m4a",
+        ".m4b",
+        ".mp3",
+        ".mp4",
+        ".mpc",
+        ".oga",
+        ".ogg",
+        ".opus",
+        ".wav",
+        ".wma",
+        ".wv",
+    }
+)
 
 # The entry of ``waiting_folders`` for the root itself. It resolves to the root
 # when joined to it.
