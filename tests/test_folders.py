@@ -68,3 +68,13 @@ def test_count_uses_beets_ignore_rules(tmp_path: Path) -> None:
     assert count_audio_files([tmp_path]) == 2
     assert count_audio_files([tmp_path / "kept.mp3"]) == 1
     assert count_audio_files([tmp_path / "absent"]) == 0
+
+
+def test_count_includes_container_suffixes(tmp_path: Path) -> None:
+    # The count goes by suffix only, so empty files are enough. ``.m4a`` is what
+    # downloaders such as Pinchflat write, and is not a ``mediafile.TYPES`` key.
+    for name in ("song.m4a", "book.M4B", "video.mp4", "old.wma", "notes.txt"):
+        (tmp_path / name).write_bytes(b"")
+
+    assert count_audio_files([tmp_path]) == 4
+    assert waiting_folders(tmp_path) == {WHOLE_ROOT: 4}
